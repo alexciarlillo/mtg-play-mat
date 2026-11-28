@@ -194,6 +194,7 @@ test('window.api is a narrow typed bridge', async () => {
       'netResend',
       'netReport',
       'getOpponentView',
+      'setPointer',
       'giveControl',
       'returnControl',
       'searchTokens',
