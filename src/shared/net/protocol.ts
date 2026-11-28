@@ -32,6 +32,10 @@ export const PROTOCOL_VERSION = 2;
 
 // The host plus up to three guests.
 export const MAX_SEATS = 4;
+
+// Every seat a lobby has: the players, and spectators in the rest. The
+// relay hands out up to this many.
+export const MAX_TABLE_SEATS = 8;
 export const HOST_SEAT = 1;
 
 export const MAX_DIE_SIDES = 1000;
@@ -65,12 +69,17 @@ export const FEATURE_POINTER = 'pointer';
 // only sent to, and relayed to, players whose build announces it.
 export const FEATURE_TURN = 'turn';
 
+// Spectators: guests who watch every board and play no game. A host
+// announcing it seats them apart from the players.
+export const FEATURE_SPECTATE = 'spectate';
+
 export const localFeatures: readonly string[] = [
   FEATURE_CONTROL,
   FEATURE_REVEAL,
   FEATURE_DICE,
   FEATURE_POINTER,
   FEATURE_TURN,
+  FEATURE_SPECTATE,
 ];
 
 // Instance ids are short counters, but leave room for any scheme.
@@ -84,6 +93,8 @@ export interface PeerInfo {
   appVersion: string;
   // Absent from builds older than any feature.
   features?: string[];
+  // Here to watch, not to play; never set by older builds.
+  spectator?: boolean;
 }
 
 export const hasFeature = (info: PeerInfo, feature: string) =>
@@ -99,6 +110,9 @@ export interface RosterEntry {
   playerId: PlayerId;
   name: string;
   seat: number;
+  // Watching only. Only builds that announce FEATURE_SPECTATE are sent
+  // spectators at all.
+  spectator?: boolean;
 }
 
 export const MAX_DICE = 10;
@@ -177,7 +191,10 @@ export type NetPayload =
   | { kind: 'pointer'; instanceId: string | null }
   // The sender ended their turn and passes it to the named player. The
   // log line goes as an ordinary log message. Behind FEATURE_TURN.
-  | { kind: 'turn'; to: PlayerId };
+  | { kind: 'turn'; to: PlayerId }
+  // Host only, to one guest just before it closes their link: why they
+  // could not have a seat. Added within v2; older builds drop it.
+  | { kind: 'refused'; reason: string };
 
 export type NetMessage = Envelope & NetPayload;
 
@@ -538,14 +555,18 @@ export const parsePublicView = (value: unknown): PublicView => {
 };
 
 const roster = (value: unknown): RosterEntry[] => {
-  const players = list(value, 'players', MAX_SEATS).map((item) => {
+  const players = list(value, 'players', MAX_TABLE_SEATS).map((item) => {
     const fields = object(item, 'player');
     return {
       playerId: text(fields, 'playerId'),
       name: text(fields, 'name', { max: 64 }),
-      seat: int(fields, 'seat', HOST_SEAT, MAX_SEATS),
+      seat: int(fields, 'seat', HOST_SEAT, MAX_TABLE_SEATS),
+      ...(fields.spectator === true && { spectator: true }),
     };
   });
+  if (players.filter((p) => !p.spectator).length > MAX_SEATS) {
+    fail(`roster has more than ${MAX_SEATS} players`);
+  }
   const unique = (key: 'playerId' | 'seat') =>
     new Set(players.map((p) => p[key])).size === players.length;
   if (!unique('playerId') || !unique('seat')) fail('roster has duplicates');
@@ -648,6 +669,7 @@ export const parseNetMessage = (raw: unknown): NetMessage => {
         name: text(fields, 'name', { max: 64 }),
         appVersion: text(fields, 'appVersion', { max: 64 }),
         ...(announced && { features: announced }),
+        ...(fields.spectator === true && { spectator: true }),
       };
     }
     case 'public': {
@@ -718,6 +740,12 @@ export const parseNetMessage = (raw: unknown): NetMessage => {
       };
     case 'turn':
       return { ...envelope, kind: 'turn', to: text(fields, 'to') };
+    case 'refused':
+      return {
+        ...envelope,
+        kind: 'refused',
+        reason: cleanLogText(text(fields, 'reason', { max: MAX_LOG_TEXT })),
+      };
     case 'log': {
       const line = cleanLogText(text(fields, 'text', { max: MAX_LOG_TEXT }));
       if (line.length === 0) fail('log text is empty');

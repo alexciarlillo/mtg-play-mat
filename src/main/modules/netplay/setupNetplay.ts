@@ -17,6 +17,7 @@ import NetWindow from './NetWindow';
 import type ProfileStore from './ProfileStore';
 import { relaySettings } from './relayConfig';
 import RelayTransport from './RelayTransport';
+import SpectatorWindow from './SpectatorWindow';
 
 const PUBLIC_STUN: IceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -145,6 +146,8 @@ export const setupNetplay = ({
 
   let lastTargets: RevealTarget[] = [];
 
+  const spectator = new SpectatorWindow(() => netplay.leave());
+
   const netplay: Netplay = new Netplay({
     transports: { p2p: netWindow, relay },
     config,
@@ -152,7 +155,10 @@ export const setupNetplay = ({
     profile: () => profile.profile,
     localView: playTest.currentPublicView,
     localFormat: () => playTest.deckFormat,
-    pushState: (state) => sendEvent(getAppWindow(), 'netState', state),
+    pushState: (state) => {
+      sendEvent(getAppWindow(), 'netState', state);
+      spectator.sync(state);
+    },
     relayReady: () => {
       const { baseUrl, appKey } = relaySettings(settings.settings);
       return baseUrl.trim() !== '' && appKey.trim() !== '';
@@ -171,6 +177,7 @@ export const setupNetplay = ({
     pushOpponent: (state) => {
       growForTable(playTest.boardWindow, state.peers.length);
       sendEvent(playTest.boardWindow, 'opponentView', state);
+      sendEvent(spectator.current, 'opponentView', state);
       playTest.notePeers(
         state.peers.map(({ info, view }) => ({
           playerId: info.playerId,

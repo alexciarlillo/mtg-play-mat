@@ -151,13 +151,14 @@ export const requests = {
   netHost: request<[]>(),
   // Relay: open a lobby, or take a seat in one by its code.
   netHostLobby: request<[]>(),
-  netJoinLobby: request<[code: string]>(),
+  // watch joins as a spectator, who sees every board and plays no game.
+  netJoinLobby: request<[code: string, watch?: boolean]>(),
   // Host: a new invite for an empty guest seat.
   netInvite: request<[seat: number]>(),
   netAcceptReply: request<[seat: number, code: string]>(),
   // Host: removes the player (or pending invite) from a seat.
   netCloseSeat: request<[seat: number]>(),
-  netJoin: request<[code: string]>(),
+  netJoin: request<[code: string, watch?: boolean]>(),
   netLeave: request<[]>(),
   netResend: request<[]>(),
   // The host rolls; the result shows up in the table log.

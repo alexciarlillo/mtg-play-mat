@@ -333,7 +333,82 @@ describe('PlayOnline lobby codes', () => {
     await user.type(input, '3');
     expect(join).not.toBeDisabled();
     await user.click(join);
-    expect(api.netJoinLobby).toHaveBeenCalledWith('abc123');
+    expect(api.netJoinLobby).toHaveBeenCalledWith('abc123', false);
+  });
+
+  it('watches a game by its code, without asking for a deck', async () => {
+    const user = userEvent.setup();
+    setup();
+    await screen.findByRole('combobox', { name: 'Deck' });
+    act(() => pushNet({ ...idleNetState, relayReady: true }));
+
+    await user.click(screen.getByRole('button', { name: 'Watch a game' }));
+    expect(screen.queryByTestId('no-game-notice')).toBeNull();
+    await user.type(
+      screen.getByRole('textbox', { name: 'Lobby code' }),
+      'ABC-123'
+    );
+    await user.click(screen.getByRole('button', { name: 'Watch' }));
+    expect(api.netJoinLobby).toHaveBeenCalledWith('ABC-123', true);
+  });
+
+  it('counts only players against the table, and names who watches', async () => {
+    setup();
+    await screen.findByRole('combobox', { name: 'Deck' });
+    const seat = (n: number, name: string, spectator = false) => ({
+      seat: n,
+      phase: 'connected' as const,
+      invite: null,
+      error: null,
+      player: {
+        playerId: name.toLowerCase(),
+        name,
+        appVersion: '1',
+        ...(spectator && { spectator: true }),
+      },
+    });
+    act(() =>
+      pushNet(
+        hosting({
+          phase: 'connected',
+          seats: [seat(2, 'Bob'), seat(3, 'Carol', true)],
+          players: [
+            { playerId: 'alice', name: 'Alice', seat: 1 },
+            { playerId: 'bob', name: 'Bob', seat: 2 },
+            { playerId: 'carol', name: 'Carol', seat: 3, spectator: true },
+          ],
+        })
+      )
+    );
+
+    expect(screen.getByTestId('seat-3')).toHaveTextContent(
+      'Seat 3: Carol (watching)'
+    );
+    expect(screen.getByTestId('seats-free')).toHaveTextContent(
+      '2 seats still free.'
+    );
+    expect(screen.getByTestId('pod-players')).not.toHaveTextContent('Carol');
+    expect(screen.getByTestId('pod-spectators')).toHaveTextContent(
+      'Watching: Carol'
+    );
+  });
+
+  it('tells a spectator they are watching instead of offering a resend', async () => {
+    setup();
+    await screen.findByRole('combobox', { name: 'Deck' });
+    act(() =>
+      pushNet({
+        ...idleNetState,
+        role: 'guest',
+        mode: 'relay',
+        phase: 'connected',
+        spectating: true,
+        relayReady: true,
+      })
+    );
+    expect(screen.getByTestId('watching-notice')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resend state' })).toBeNull();
+    expect(screen.queryByTestId('no-game-notice')).toBeNull();
   });
 
   it('fills the code in from a deep link', async () => {

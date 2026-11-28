@@ -32,6 +32,7 @@ import {
   type NetState,
   parseNetReport,
   type SeatState,
+  relaySeats,
 } from '@shared/net/lobby';
 import { normalizeLobbyCode } from '@shared/net/lobbyCode';
 import {
@@ -41,12 +42,14 @@ import {
   FEATURE_DICE,
   FEATURE_POINTER,
   FEATURE_REVEAL,
+  FEATURE_SPECTATE,
   FEATURE_TURN,
   hasFeature,
   HOST_SEAT,
   localFeatures,
   MAX_MESSAGE_BYTES,
   MAX_SEATS,
+  MAX_TABLE_SEATS,
   needsDiceFeature,
   type NetMessage,
   type NetPayload,
@@ -168,9 +171,16 @@ interface Seat {
   // Their latest pointer, kept the same way; null while they point at
   // nothing.
   pointer: string | null;
+  // Who said hello here, spectators included, who are no game's peers.
+  info: PeerInfo | null;
+  spectator: boolean;
   error: string | null;
   timer: ReturnType<typeof setTimeout> | null;
 }
+
+const TABLE_FULL =
+  'The table already has four players. Join with Watch a game to ' +
+  'follow along as a spectator.';
 
 const NO_ROUTE =
   'Could not find a route between you. One of you is probably behind a ' +
@@ -198,6 +208,8 @@ const emptySeat = (seat: number): Seat => ({
   mat: null,
   back: null,
   pointer: null,
+  info: null,
+  spectator: false,
   error: null,
   timer: null,
 });
@@ -303,6 +315,9 @@ export default class Netplay {
   // What the local pointer last told the pod.
   private pointer: string | null = null;
 
+  // Joined to watch: says hello and goodbye, and shares nothing else.
+  private spectating = false;
+
   private readonly log: ScopedLog;
 
   constructor(private readonly deps: NetplayDeps) {
@@ -314,12 +329,13 @@ export default class Netplay {
     getNetState: () => this.snapshot(),
     netHost: () => this.host(),
     netHostLobby: () => this.hostLobby(),
-    netJoinLobby: (code: unknown) => this.joinLobby(code),
+    netJoinLobby: (code: unknown, watch?: unknown) =>
+      this.joinLobby(code, watch),
     netInvite: (seat: unknown) => this.invite(seat),
     netAcceptReply: (seat: unknown, code: unknown) =>
       this.acceptReply(seat, code),
     netCloseSeat: (seat: unknown) => this.closeSeat(seat),
-    netJoin: (code: unknown) => this.join(code),
+    netJoin: (code: unknown, watch?: unknown) => this.join(code, watch),
     netLeave: () => this.leave(),
     netResend: () => this.resend(),
     netRoll: (request: unknown) => this.roll(request),
@@ -476,6 +492,7 @@ export default class Netplay {
   // The local player ended their turn: a log line for everyone, and the
   // next player round the table told it is their turn.
   endTurn = () => {
+    if (this.spectating) return;
     const next = this.remote.nextPlayer();
     const name = next ? this.remote.peer(next)?.name : undefined;
     this.localLogEntry(
@@ -505,6 +522,8 @@ export default class Netplay {
   // Who may be handed a permanent: a player with a game open, on a build
   // that knows how to hold it.
   canTakeControl = (playerId: PlayerId): boolean => {
+    // A spectator's own game, if any, stays theirs alone.
+    if (this.spectating) return false;
     const peer = this.remote
       .snapshot()
       .peers.find((p) => p.info.playerId === playerId);
@@ -536,6 +555,7 @@ export default class Netplay {
   // Everyone else at the table, each marked with whether they can be
   // shown cards right now.
   revealTargets = (): RevealTarget[] => {
+    if (this.spectating) return [];
     const host = this.hostInfo();
     const oldHost =
       host && !hasFeature(host, FEATURE_REVEAL) ? host.playerId : undefined;
@@ -636,23 +656,23 @@ export default class Netplay {
   // Relay: open a lobby and wait. There is no invite to gather and no
   // reply to paste; seats fill themselves as people type the code.
   hostLobby = async () => {
-    this.log.info('opening a relay lobby', { slots: MAX_SEATS });
+    this.log.info('opening a relay lobby', { slots: MAX_TABLE_SEATS });
     const session = this.reset(
       { role: 'host', phase: 'creatingInvite', status: 'Opening a lobby…' },
       'relay'
     );
-    this.seats = new Map(guestSeats.map((seat) => [seat, emptySeat(seat)]));
+    this.seats = new Map(relaySeats.map((seat) => [seat, emptySeat(seat)]));
     this.remote.setRoster(this.roster());
     this.update({ players: this.roster() });
     if (!(await this.transport.open()) || session !== this.session) {
       this.log.warn('gave up hosting: the transport went away');
       return;
     }
-    this.transport.send({ op: 'hostLobby', slots: MAX_SEATS });
+    this.transport.send({ op: 'hostLobby', slots: MAX_TABLE_SEATS });
   };
 
   // Relay: take a seat in someone else's lobby.
-  joinLobby = async (input: unknown) => {
+  joinLobby = async (input: unknown, watch?: unknown) => {
     const code = normalizeLobbyCode(input);
     if (!code) {
       this.log.warn('refused a lobby code that is not six characters');
@@ -669,9 +689,11 @@ export default class Netplay {
         status: 'Joining the lobby…',
         lobbyCode: code,
         pendingLobbyCode: null,
+        spectating: watch === true,
       },
       'relay'
     );
+    this.spectating = watch === true;
     if (!(await this.transport.open()) || session !== this.session) {
       this.log.warn('gave up joining: the transport went away');
       return;
@@ -723,7 +745,7 @@ export default class Netplay {
     this.dropSeat(seat, null);
   };
 
-  join = async (input: unknown) => {
+  join = async (input: unknown, watch?: unknown) => {
     const code = typeof input === 'string' ? extractCode(input) : '';
     const desc = await this.check(code, 'offer');
     if (!desc) return;
@@ -735,9 +757,11 @@ export default class Netplay {
         phase: 'creatingReply',
         status: 'Gathering routes…',
         pendingInvite: null,
+        spectating: watch === true,
       },
       'p2p'
     );
+    this.spectating = watch === true;
     if (!(await this.transport.open()) || session !== this.session) {
       this.log.warn('gave up joining: the transport went away');
       return;
@@ -803,6 +827,8 @@ export default class Netplay {
   // Dice and coins are rolled by the host, so nobody rolls their own.
   // Outside a pod the roll is simply local.
   roll = (input: unknown) => {
+    // Dice are the players'; a spectator's roll would go nowhere.
+    if (this.spectating) return;
     let request: RollRequest;
     try {
       request = parseRollRequest(input);
@@ -1024,11 +1050,24 @@ export default class Netplay {
         this.rejectSeat(seat, 'That player is already in the pod.');
         return;
       }
+      if (!message.spectator && this.playerCount() >= MAX_SEATS) {
+        this.log.warn('turned away a player: the table is full', {
+          seat: seat.seat,
+        });
+        this.rejectSeat(seat, TABLE_FULL);
+        return;
+      }
       seat.playerId = message.from;
+      seat.spectator = message.spectator === true;
     } else if (message.from !== seat.playerId) {
       this.log.warn('dropped a message sent as another player', {
         seat: seat.seat,
       });
+      return;
+    }
+
+    if (seat.spectator) {
+      this.receiveFromSpectator(seat, message, raw);
       return;
     }
 
@@ -1045,27 +1084,11 @@ export default class Netplay {
         }
         this.remote.receive(message);
         seat.hello = raw;
-        this.updateSeat(seat, { player: this.remote.peer(message.from) });
+        seat.info = this.remote.peer(message.from);
+        this.updateSeat(seat, { player: seat.info });
         this.sendRoster();
         // A newcomer learns about everyone already here.
-        if (first) {
-          const pointers = hasFeature(message, FEATURE_POINTER);
-          const others = this.otherSeats(seat);
-          // In the order each was sent, so none looks stale on arrival.
-          others.forEach((s) => {
-            const raws = [s.hello, s.public, s.mat, s.back];
-            if (pointers) raws.push(s.pointer);
-            raws
-              .filter((data): data is string => data !== null)
-              .sort((a, b) => seqOf(a) - seqOf(b))
-              .forEach((data) => this.sendRaw(data, [seat.seat]));
-          });
-          if (pointers && this.pointer) {
-            this.send({ kind: 'pointer', instanceId: this.pointer }, [
-              seat.seat,
-            ]);
-          }
-        }
+        if (first) this.sendBacklog(seat, message);
         this.relay(raw, seat);
         this.pushOpponent();
         return;
@@ -1124,7 +1147,7 @@ export default class Netplay {
         }
         // Passed on to that one seat alone, never to the rest.
         const target = this.otherSeats(seat).find(
-          (s) => s.playerId === message.to
+          (s) => s.playerId === message.to && !s.spectator
         );
         if (target) this.sendRaw(raw, [target.seat]);
         return;
@@ -1134,6 +1157,73 @@ export default class Netplay {
         return;
     }
   };
+
+  // A spectator only ever says hello and goodbye. Nothing they send is
+  // passed on, so to the players they are a name in the roster.
+  private receiveFromSpectator = (
+    seat: Seat,
+    message: NetMessage,
+    raw: string
+  ) => {
+    if (message.kind === 'bye') {
+      this.dropSeat(seat, 'stopped watching.');
+      return;
+    }
+    if (message.kind !== 'hello') return;
+    const first = seat.hello === null;
+    const { playerId, name, appVersion, features } = message;
+    seat.hello = raw;
+    seat.info = {
+      playerId,
+      name,
+      appVersion,
+      ...(features && { features }),
+      spectator: true,
+    };
+    if (first) {
+      this.log.info('a spectator said hello', {
+        seat: seat.seat,
+        name,
+        version: appVersion,
+      });
+    }
+    this.updateSeat(seat, { player: seat.info });
+    this.sendRoster();
+    if (first) this.sendBacklog(seat, message);
+    this.pushOpponent();
+  };
+
+  // Everything a newcomer needs about the players already here, in the
+  // order each was sent, so none of it looks stale on arrival.
+  private sendBacklog = (seat: Seat, hello: PeerInfo) => {
+    const pointers = hasFeature(hello, FEATURE_POINTER);
+    const late = !hasFeature(hello, FEATURE_SPECTATE);
+    this.otherSeats(seat)
+      .filter((s) => !s.spectator && (!late || s.seat <= MAX_SEATS))
+      .forEach((s) => {
+        const raws = [s.hello, s.public, s.mat, s.back];
+        if (pointers) raws.push(s.pointer);
+        raws
+          .filter((data): data is string => data !== null)
+          .sort((a, b) => seqOf(a) - seqOf(b))
+          .forEach((data) => this.sendRaw(data, [seat.seat]));
+      });
+    if (pointers && this.pointer) {
+      this.send({ kind: 'pointer', instanceId: this.pointer }, [seat.seat]);
+    }
+  };
+
+  private knowsSpectators = (seat: Seat) => {
+    const info = this.seatInfo(seat);
+    return info !== null && hasFeature(info, FEATURE_SPECTATE);
+  };
+
+  // The host and every guest seated to play.
+  private playerCount = () =>
+    1 + this.boundSeats().filter((s) => !s.spectator).length;
+
+  private seatInfo = (seat: Seat): PeerInfo | null =>
+    seat.info ?? (seat.playerId ? this.remote.peer(seat.playerId) : null);
 
   private receiveFromHost = (raw: string) => {
     const message = this.parse(raw, (err) =>
@@ -1159,6 +1249,10 @@ export default class Netplay {
         });
         return;
       }
+      case 'refused':
+        if (!fromHost) return;
+        this.end('The host turned you away.', message.reason);
+        return;
       case 'event':
         if (!fromHost) return;
         this.remote.addEvent({
@@ -1195,6 +1289,15 @@ export default class Netplay {
         const name = this.remote.peer(message.from)?.name;
         const hadPointers = this.hostHas(FEATURE_POINTER);
         if (!this.remote.receive(message)) return;
+        if (
+          message.kind === 'hello' &&
+          fromHost &&
+          this.spectating &&
+          !this.hostHas(FEATURE_SPECTATE)
+        ) {
+          this.stopWatching();
+          return;
+        }
         this.pushOpponent();
         if (message.kind === 'hello') {
           if (!name) this.notice = null;
@@ -1321,35 +1424,46 @@ export default class Netplay {
       { playerId, name: displayName, seat: HOST_SEAT },
       ...this.boundSeats().map((s) => ({
         playerId: s.playerId as PlayerId,
-        name: this.remote.peer(s.playerId as PlayerId)?.name ?? 'Player',
+        name: this.seatInfo(s)?.name ?? 'Player',
         seat: s.seat,
+        ...(s.spectator && { spectator: true }),
       })),
     ];
   };
 
+  // Builds that don't know spectators get the players alone, in the
+  // seats they can read.
   private sendRoster = () => {
     const players = this.roster();
     this.remote.setRoster(players);
     this.state = { ...this.state, players };
-    this.send(
-      { kind: 'roster', players },
-      this.boundSeats().map((s) => s.seat)
-    );
+    const playing = players.filter((p) => !p.spectator && p.seat <= MAX_SEATS);
+    const seats = this.boundSeats();
+    const full = seats.filter(this.knowsSpectators).map((s) => s.seat);
+    const plain = seats
+      .filter((s) => !this.knowsSpectators(s))
+      .map((s) => s.seat);
+    if (full.length > 0) this.send({ kind: 'roster', players }, full);
+    if (plain.length > 0) {
+      this.send({ kind: 'roster', players: playing }, plain);
+    }
     this.refreshHost();
   };
 
   // Passes a guest's message on unchanged, so every receiver can check
   // who sent it and in what order.
   private relay = (raw: string, origin: Seat) => {
-    const seats = this.otherSeats(origin).map((s) => s.seat);
+    // Older builds can't seat a player past the fourth seat, so they are
+    // never told of one, here or in the roster.
+    const seats = this.otherSeats(origin)
+      .filter((s) => origin.seat <= MAX_SEATS || this.knowsSpectators(s))
+      .map((s) => s.seat);
     if (seats.length > 0) this.sendRaw(raw, seats);
   };
 
   // Host: someone left or dropped; the others hear it through the roster.
   private dropSeat = (seat: Seat, reason: string | null) => {
-    const name = seat.playerId
-      ? this.remote.peer(seat.playerId)?.name
-      : undefined;
+    const name = this.seatInfo(seat)?.name;
     this.log.info('seat dropped', {
       seat: seat.seat,
       name,
@@ -1366,7 +1480,10 @@ export default class Netplay {
     this.refreshHost();
   };
 
+  // The guest hears why before the link closes; older builds drop the
+  // refusal and only see the link go.
   private rejectSeat = (seat: Seat, error: string) => {
+    if (seat.open) this.send({ kind: 'refused', reason: error }, [seat.seat]);
     this.dropSeat(seat, null);
     this.updateSeat(this.seats.get(seat.seat) as Seat, { error });
   };
@@ -1389,6 +1506,10 @@ export default class Netplay {
       : null;
 
   private send = (payload: NetPayload, to?: number[]) => {
+    // A spectator has no side of the table to share.
+    if (this.spectating && payload.kind !== 'hello' && payload.kind !== 'bye') {
+      return;
+    }
     const seats = to ?? this.linkSeats();
     if (seats.length === 0) return;
     const { playerId } = this.deps.profile();
@@ -1428,7 +1549,7 @@ export default class Netplay {
     }
     return this.boundSeats()
       .filter((s) => {
-        const info = this.remote.peer(s.playerId as PlayerId);
+        const info = this.seatInfo(s);
         return info !== null && hasFeature(info, feature);
       })
       .map((s) => s.seat);
@@ -1450,13 +1571,30 @@ export default class Netplay {
       name: displayName,
       appVersion: this.deps.appVersion,
       features: [...(this.deps.features ?? localFeatures)],
+      ...(this.spectating && { spectator: true }),
     };
+  };
+
+  // The host's build would seat a spectator as a player with no game,
+  // so leave before anyone sees that.
+  private stopWatching = () => {
+    this.log.warn('the host cannot seat spectators; leaving');
+    this.send({ kind: 'bye' });
+    this.end(
+      'Could not watch the game.',
+      'The host needs a newer version of MTG Play Mat to have spectators.'
+    );
+    this.transport.send({ op: 'leave' });
   };
 
   private connectedStatus = () => {
     const names = this.remote.connectedPeers.map((p: PeerInfo) => p.name);
     const status =
-      names.length > 0 ? `Connected to ${listNames(names)}.` : 'Connected.';
+      names.length === 0
+        ? 'Connected.'
+        : this.spectating
+          ? `Watching ${listNames(names)}.`
+          : `Connected to ${listNames(names)}.`;
     return this.notice ? `${this.notice} ${status}` : status;
   };
 
@@ -1510,7 +1648,14 @@ export default class Netplay {
     this.hostOpen = false;
     this.clearConnectTimer();
     if (this.remote.clear()) this.pushOpponent();
-    this.update({ phase: 'ended', status, error, players: [] });
+    this.spectating = false;
+    this.update({
+      phase: 'ended',
+      status,
+      error,
+      players: [],
+      spectating: false,
+    });
   };
 
   // Every new session (and leaving) starts from a fresh transport. A
@@ -1530,6 +1675,7 @@ export default class Netplay {
     this.eventId = 0;
     this.announced = { mat: false, back: false };
     this.pointer = null;
+    this.spectating = false;
     this.notice = null;
     this.clearConnectTimer();
     this.seats.forEach((seat) => this.clearSeatTimer(seat));
@@ -1600,7 +1746,7 @@ export default class Netplay {
         seat: s.seat,
         phase: s.phase,
         invite: s.invite,
-        player: s.playerId ? this.remote.peer(s.playerId) : null,
+        player: s.playerId ? this.seatInfo(s) : null,
         error: s.error,
       })),
     });

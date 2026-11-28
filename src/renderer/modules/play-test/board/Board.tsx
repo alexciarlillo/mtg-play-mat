@@ -443,6 +443,7 @@ const Board = ({ store, opponent, hand }: Props) => {
                   <TableLog
                     log={log}
                     seen={seen}
+                    spectators={remote?.spectators}
                     onCustomDie={() => setDialog('rollDie')}
                     planarDie={
                       remote?.hostFeatures === undefined ||

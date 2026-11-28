@@ -59,6 +59,8 @@ const names: Record<string, string> = {
   bob: 'Bob',
   carol: 'Carol',
   dave: 'Dave',
+  erin: 'Erin',
+  frank: 'Frank',
 };
 
 type Send = Extract<NetCommand, { op: 'send' }>;
@@ -627,7 +629,7 @@ describe('Netplay guest', () => {
       playerId: 'bob',
       name: 'Bob',
       appVersion: '9.9.9',
-      features: ['control', 'reveal', 'dice', 'pointer', 'turn'],
+      features: ['control', 'reveal', 'dice', 'pointer', 'turn', 'spectate'],
     });
     expect(pub).toMatchObject({ seq: 2, kind: 'public', view: view('bob') });
     expect(t.state()).toMatchObject({
@@ -1027,7 +1029,7 @@ describe('Netplay relay mode', () => {
     await t.netplay.hostLobby();
     expect(t.relay.retire).toHaveBeenCalled();
     expect(t.transport.retire).toHaveBeenCalled();
-    expect(t.commands.at(-1)).toEqual({ op: 'hostLobby', slots: 4 });
+    expect(t.commands.at(-1)).toEqual({ op: 'hostLobby', slots: 8 });
     expect(t.state()).toMatchObject({
       role: 'host',
       mode: 'relay',
@@ -1043,11 +1045,10 @@ describe('Netplay relay mode', () => {
       status: 'Share the code. Players join whenever they are ready.',
     });
     // Seats stay empty until someone types the code; none has an invite.
-    expect(t.state().seats.map((seat) => seat.phase)).toEqual([
-      'empty',
-      'empty',
-      'empty',
-    ]);
+    // Three for players, four more for spectators.
+    expect(t.state().seats.map((seat) => seat.phase)).toEqual(
+      Array(7).fill('empty')
+    );
     expect(t.state().seats.every((seat) => seat.invite === null)).toBe(true);
   });
 
@@ -1834,6 +1835,221 @@ describe('Netplay ending a turn', () => {
       byName: 'Alice',
       to: 'bob',
     });
+  });
+});
+
+describe('Netplay spectators', () => {
+  const helloAs = (
+    from: string,
+    { features = [] as string[], spectator = false, seq = 1 } = {}
+  ) =>
+    raw(from, seq, {
+      kind: 'hello',
+      playerId: from,
+      name: names[from],
+      appVersion: '1',
+      features,
+      ...(spectator && { spectator: true }),
+    });
+
+  const publicOf = (from: string, seq: number) =>
+    raw(from, seq, { kind: 'public', view: view(from) });
+
+  const watcher = { features: ['spectate', 'pointer'], spectator: true };
+
+  const relayHost = async () => {
+    const t = setup();
+    await t.netplay.hostLobby();
+    t.netplay.handleReport({ type: 'lobby', seat: 1, code: 'ABC123' });
+    return t;
+  };
+
+  const seatIn = (t: Harness, seat: number, data: string) => {
+    t.netplay.handleReport({ type: 'open', seat });
+    say(t, seat, data);
+  };
+
+  it('seats a spectator apart from the players, and tells them everything', async () => {
+    const t = await relayHost();
+    seatIn(t, 2, helloAs('bob', { features: ['spectate'] }));
+    say(t, 2, publicOf('bob', 2));
+    say(t, 2, raw('bob', 3, { kind: 'pointer', instanceId: 'bob:1' }));
+    seatIn(t, 3, helloAs('carol', watcher));
+
+    // Never an opponent: no board, no reveals, nobody to pass to.
+    expect(t.opponent()?.peers.map((p) => p.info.playerId)).toEqual(['bob']);
+    expect(t.opponent()?.spectators).toEqual(['Carol']);
+    expect(t.state().players).toContainEqual({
+      playerId: 'carol',
+      name: 'Carol',
+      seat: 3,
+      spectator: true,
+    });
+    expect(t.state().seats[1].player).toMatchObject({
+      name: 'Carol',
+      spectator: true,
+    });
+
+    const toCarol = t.sentTo(3);
+    expect(toCarol.filter((m) => m.from === 'bob').map((m) => m.kind)).toEqual([
+      'hello',
+      'public',
+      'pointer',
+    ]);
+    // The players hear of them only through the roster.
+    const toBob = t.sentTo(2);
+    expect(toBob.some((m) => m.from === 'carol')).toBe(false);
+    expect(toBob.filter((m) => m.kind === 'roster').at(-1)).toMatchObject({
+      players: expect.arrayContaining([
+        { playerId: 'carol', name: 'Carol', seat: 3, spectator: true },
+      ]),
+    });
+  });
+
+  it('passes nothing a spectator sends on, and lets them leave', async () => {
+    const t = await relayHost();
+    seatIn(t, 2, helloAs('bob'));
+    seatIn(t, 3, helloAs('carol', watcher));
+    const before = t.sends().length;
+    say(t, 3, publicOf('carol', 2));
+    say(t, 3, raw('carol', 3, { kind: 'log', text: 'hi' }));
+    say(t, 3, raw('carol', 4, { kind: 'roll', request: { type: 'coin' } }));
+    expect(t.sends().slice(before)).toEqual([]);
+    expect(t.opponent()?.log ?? []).toEqual([]);
+
+    say(t, 3, raw('carol', 5, { kind: 'bye' }));
+    expect(t.state().players.map((p) => p.playerId)).toEqual(['alice', 'bob']);
+    expect(t.opponent()?.spectators).toEqual([]);
+  });
+
+  it('keeps spectators out of an older build’s roster', async () => {
+    const t = await relayHost();
+    seatIn(t, 2, helloAs('bob'));
+    seatIn(t, 3, helloAs('carol', watcher));
+    seatIn(t, 4, helloAs('dave', { features: ['spectate'] }));
+    const roster = (seat: number) =>
+      t
+        .sentTo(seat)
+        .filter((m) => m.kind === 'roster')
+        .at(-1);
+    expect(roster(2)).toMatchObject({
+      players: [
+        { playerId: 'alice', seat: 1 },
+        { playerId: 'bob', seat: 2 },
+        { playerId: 'dave', seat: 4 },
+      ],
+    });
+    expect(
+      roster(4)?.kind === 'roster' &&
+        roster(4)?.players.some((p) => p.spectator)
+    ).toBe(true);
+  });
+
+  it('turns away a fifth player, but still seats spectators', async () => {
+    const t = await relayHost();
+    seatIn(t, 2, helloAs('bob'));
+    seatIn(t, 3, helloAs('carol'));
+    seatIn(t, 4, helloAs('dave'));
+    seatIn(t, 5, helloAs('erin'));
+    // Told why, before the link closes.
+    expect(t.sentTo(5).at(-1)).toMatchObject({
+      kind: 'refused',
+      reason: expect.stringMatching(/Watch a game/),
+    });
+    expect(t.commands).toContainEqual({ op: 'close', seat: 5 });
+    expect(t.state().seats.find((s) => s.seat === 5)?.error).toMatch(
+      /four players/
+    );
+    seatIn(t, 6, helloAs('frank', watcher));
+    expect(t.state().players.map((p) => p.playerId)).toEqual([
+      'alice',
+      'bob',
+      'carol',
+      'dave',
+      'frank',
+    ]);
+  });
+
+  it('as a spectator, says so and shares nothing of its own', async () => {
+    const t = setup('bob');
+    t.setLocal(view('bob'));
+    await t.netplay.joinLobby('ABC123', true);
+    expect(t.state().spectating).toBe(true);
+    t.netplay.handleReport({ type: 'open', seat: 1 });
+    say(t, 1, helloAs('alice', { features: ['spectate'] }));
+
+    t.netplay.localViewChanged(view('bob'));
+    t.netplay.localLogEntry('drew a card');
+    t.netplay.localPointer('bob:1');
+    t.netplay.endTurn();
+    const sent = t.sentTo(1);
+    expect(sent.map((m) => m.kind)).toEqual(['hello']);
+    expect(sent[0]).toMatchObject({ spectator: true });
+    expect(t.state().status).toBe('Watching Alice.');
+  });
+
+  it('as a spectator, leaves a host that cannot seat spectators', async () => {
+    const t = setup('bob');
+    await t.netplay.joinLobby('ABC123', true);
+    t.netplay.handleReport({ type: 'open', seat: 1 });
+    say(t, 1, helloAs('alice', { features: ['pointer'] }));
+    expect(t.state()).toMatchObject({
+      phase: 'ended',
+      error: expect.stringMatching(/newer version/),
+    });
+    expect(t.sentTo(1).map((m) => m.kind)).toEqual(['hello', 'bye']);
+    expect(t.commands.at(-1)).toEqual({ op: 'leave' });
+  });
+
+  it('never tells an older build of a player it cannot seat', async () => {
+    const t = await relayHost();
+    seatIn(t, 2, helloAs('bob'));
+    seatIn(t, 3, helloAs('carol', watcher));
+    seatIn(t, 5, helloAs('dave', { features: ['spectate'] }));
+    say(t, 5, publicOf('dave', 2));
+    expect(t.sentTo(2).some((m) => m.from === 'dave')).toBe(false);
+    // A newer build hears of them, as does a later older one: not.
+    seatIn(t, 4, helloAs('erin'));
+    expect(t.sentTo(4).some((m) => m.from === 'dave')).toBe(false);
+    expect(t.sentTo(3).filter((m) => m.from === 'dave').length).toBe(2);
+  });
+
+  it('as a spectator, offers no one a permanent, a reveal or a roll', async () => {
+    const t = setup('bob');
+    await t.netplay.joinLobby('ABC123', true);
+    t.netplay.handleReport({ type: 'open', seat: 1 });
+    say(t, 1, helloAs('alice', { features: ['spectate', 'control'] }));
+    say(t, 1, publicOf('alice', 2));
+    expect(t.netplay.canTakeControl('alice')).toBe(false);
+    expect(t.netplay.revealTargets()).toEqual([]);
+    t.netplay.roll({ type: 'coin' });
+    t.netplay.endTurn();
+    expect(t.opponent()?.log ?? []).toEqual([]);
+    expect(t.sentTo(1).map((m) => m.kind)).toEqual(['hello']);
+  });
+
+  it('as a guest, says why the host turned it away', async () => {
+    const t = setup('bob');
+    await t.netplay.joinLobby('ABC123');
+    t.netplay.handleReport({ type: 'open', seat: 1 });
+    say(t, 1, helloAs('alice'));
+    say(t, 1, raw('alice', 2, { kind: 'refused', reason: 'Full up.' }));
+    expect(t.state()).toMatchObject({ phase: 'ended', error: 'Full up.' });
+  });
+
+  it('forgets it was watching once the pod ends', async () => {
+    const t = setup('bob');
+    await t.netplay.joinLobby('ABC123', true);
+    t.netplay.handleReport({ type: 'open', seat: 1 });
+    t.netplay.handleReport({ type: 'closed', seat: 1 });
+    expect(t.state()).toMatchObject({ phase: 'ended', spectating: false });
+  });
+
+  it('a new session plays again', async () => {
+    const t = setup('bob');
+    await t.netplay.joinLobby('ABC123', true);
+    await t.netplay.joinLobby('ABC123');
+    expect(t.state().spectating).toBe(false);
   });
 });
 

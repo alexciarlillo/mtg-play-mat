@@ -86,6 +86,7 @@ describe('RemoteViews', () => {
       peers: [],
       log: [],
       turn: null,
+      spectators: [],
     });
   });
 
@@ -389,6 +390,33 @@ describe('RemoteViews turns', () => {
     expect(remote.snapshot().turn?.to).toBe('carol');
     remote.remove('carol');
     expect(remote.snapshot().turn).toBeNull();
+  });
+});
+
+describe('RemoteViews spectators', () => {
+  it('names spectators from the roster and never makes them a peer', () => {
+    const remote = store();
+    remote.setRoster([
+      { playerId: 'alice', name: 'Alice', seat: 1 },
+      { playerId: 'bob', name: 'Bob', seat: 2 },
+      { playerId: 'carol', name: 'Carol', seat: 5, spectator: true },
+    ]);
+    expect(
+      remote.receive({
+        v: 2,
+        seq: 1,
+        from: 'carol',
+        kind: 'hello',
+        playerId: 'carol',
+        name: 'Carol',
+        appVersion: '1',
+        spectator: true,
+      })
+    ).toBe(false);
+    expect(remote.snapshot().peers).toEqual([]);
+    expect(remote.snapshot().spectators).toEqual(['Carol']);
+    remote.clear();
+    expect(remote.snapshot().spectators).toEqual([]);
   });
 });
 

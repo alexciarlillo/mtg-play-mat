@@ -37,6 +37,8 @@ let relay: RelayServer;
 let baseUrl: string;
 let host: Instance;
 let guest: Instance;
+// Launched by the spectator test, which is the only one that needs it.
+let watcher: Instance | undefined;
 
 const launch = async (label: string): Promise<Instance> => {
   const userDataDir = mkdtempSync(path.join(tmpdir(), `mtg-lobby-${label}-`));
@@ -116,7 +118,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  for (const instance of [host, guest]) {
+  for (const instance of [host, guest, watcher]) {
     await instance?.app.close().catch(() => {});
     if (instance)
       rmSync(instance.userDataDir, { recursive: true, force: true });
@@ -231,6 +233,66 @@ test('a play area background fits through the relay', async () => {
   await expect(hostApp).toHaveURL(/#\/online/);
 });
 
+test('a spectator watches every board and plays no part', async () => {
+  watcher = await launch('watcher');
+  const hostApp = await page(host, 'app.html');
+  const [hostBoard, guestBoard] = await Promise.all([
+    page(host, 'board.html'),
+    page(guest, 'board.html'),
+  ]);
+  const code = (await hostApp.getByTestId('lobby-code').textContent()) ?? '';
+
+  const watchApp = await online(watcher, 'Carol');
+  await watchApp.getByRole('button', { name: 'Watch a game' }).click();
+  await watchApp.getByRole('textbox', { name: 'Lobby code' }).fill(code);
+  await watchApp.getByRole('button', { name: 'Watch', exact: true }).click();
+  await expect(status(watchApp)).toHaveText(/Watching Alice, Bob/, {
+    timeout: 20_000,
+  });
+  await expect(watchApp.getByTestId('watching-notice')).toBeVisible();
+
+  // Every player's side of the table, as it stands.
+  const view = await page(watcher, 'spectate.html');
+  const seats = view.getByTestId('opponent-side');
+  await expect(seats).toHaveCount(2);
+  await expect(seats.nth(0)).toHaveAttribute('data-player-name', 'Alice');
+  await expect(seats.nth(1)).toHaveAttribute('data-player-name', 'Bob');
+  const field = (seat: number) =>
+    seats.nth(seat).getByTestId('opponent-battlefield').getByTestId('card');
+  await expect(field(0)).toHaveCount(1);
+  await expect(view.getByTestId('table-spectators')).toHaveText(
+    'Watching: Carol'
+  );
+
+  // The players see someone watching, never another opponent.
+  await expect(hostApp.getByTestId('seat-3')).toContainText(
+    'Seat 3: Carol (watching)'
+  );
+  await expect(hostApp.getByTestId('seats-free')).toHaveText(
+    '2 seats still free.'
+  );
+  await expect(hostBoard.getByTestId('opponent-side')).toHaveCount(1);
+  await expect(guestBoard.getByTestId('opponent-side')).toHaveCount(1);
+  await expect(guestBoard.getByTestId('table-spectators')).toHaveText(
+    'Watching: Carol'
+  );
+
+  // A move on either board reaches the spectator as it happens.
+  await guestBoard.getByRole('button', { name: 'Keep' }).click();
+  await guestBoard.getByTestId('hand').getByTestId('card').first().click();
+  await expect(field(1)).toHaveCount(1);
+
+  // Closing the window is how a spectator leaves.
+  await watcher.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL().includes('spectate.html'))
+      ?.close();
+  });
+  await expect(status(watchApp)).toHaveAttribute('data-phase', 'idle');
+  await expect(guestBoard.getByTestId('table-spectators')).toHaveCount(0);
+  await expect(hostApp.getByTestId('seat-3')).toHaveCount(0);
+});
+
 test('a guest told the wrong code is told why', async () => {
   const guestApp = await page(guest, 'app.html');
   await guestApp.getByRole('button', { name: 'Leave' }).click();
@@ -280,9 +342,10 @@ test('the pod ends for everyone when the host leaves', async () => {
   });
 });
 
-test('no renderer console errors in either instance', () => {
-  expect({ host: host.errors, guest: guest.errors }).toEqual({
-    host: [],
-    guest: [],
-  });
+test('no renderer console errors in any instance', () => {
+  expect({
+    host: host.errors,
+    guest: guest.errors,
+    watcher: watcher?.errors ?? [],
+  }).toEqual({ host: [], guest: [], watcher: [] });
 });
