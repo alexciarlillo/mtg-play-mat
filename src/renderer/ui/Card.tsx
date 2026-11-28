@@ -1,10 +1,14 @@
 import type { CardView } from '@shared/game';
 import classNames from 'classnames';
-import { type MouseEvent, useEffect } from 'react';
+import { type MouseEvent, useEffect, useState } from 'react';
 
 import CardArt from './CardArt';
 import CardBadges from './CardBadges';
-import { useCardPreview, useHoverKeys } from './CardPreview';
+import {
+  type PreviewSource,
+  useCardPreview,
+  useHoverKeys,
+} from './CardPreview';
 import { type CardSize, cardWidths } from './cardSizes';
 import { useContextMenu } from './ContextMenuProvider';
 import type { ContextMenuSpec } from './ContextMenuStore';
@@ -46,6 +50,11 @@ const Card = ({
 
   // A card that leaves the window while hovered never gets mouseleave.
   useEffect(() => () => preview.hide(instanceId), [preview, instanceId]);
+  const [source] = useState<PreviewSource>(() => ({}));
+  useEffect(
+    () => preview.refresh(source, card, reveal, owner),
+    [preview, source, card, reveal, owner]
+  );
 
   const handleContextMenu = (e: MouseEvent) => {
     if (menu.length === 0) return;
@@ -86,7 +95,7 @@ const Card = ({
       onClick={onClick && (() => onClick(card))}
       onContextMenu={handleContextMenu}
       onMouseEnter={(e) => {
-        preview.show(card, e.clientX, reveal);
+        preview.show(card, e.clientX, reveal, { source, owner });
         hoverKeys.onMouseEnter();
       }}
       onMouseLeave={() => {

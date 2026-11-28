@@ -185,6 +185,11 @@ test('a +1/+1 counter shows a P/T badge; -1/-1 annihilates it', async () => {
   await token.hover();
   await wrapper.getByRole('button', { name: 'Add +1/+1 counter' }).click();
   await expect(token.getByTestId('pt-badge')).toHaveText('3/3');
+  // The preview shows the counters and what they make the card.
+  await token.hover();
+  const preview = board.getByTestId('card-preview');
+  await expect(preview.getByTestId('pt-badge')).toHaveText('3/3');
+  await expect(preview.getByTestId('pt-counter-delta')).toHaveText('+2/+2');
   await wrapper.getByRole('button', { name: 'Add -1/-1 counter' }).click();
   await expect(token.getByTestId('pt-badge')).toHaveText('2/2');
   expect((await gameState()).cards[id].counters).toEqual({ '+1/+1': 1 });

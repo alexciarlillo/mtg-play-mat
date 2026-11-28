@@ -197,7 +197,8 @@ Draw N, Shuffle, Token…, and Restart, plus the library, hand count, graveyard,
 Right-click any card for "Move to…" (hand, battlefield, graveyard, exile, library
 top/bottom) or "Shuffle into library". Click the graveyard or exile to browse it.
 Drag a battlefield card onto a pile to move it there. Hovering a card shows a large
-preview in that window only.
+preview in that window only; a permanent's preview carries its counters, power and
+toughness, and ability badges, just as the card on the table does.
 
 **Autosave:** the game is saved as you play, a moment after each change, and again when
 the board closes or the app quits. Opening the same deck again offers **Restore** or
