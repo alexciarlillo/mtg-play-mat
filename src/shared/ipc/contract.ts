@@ -165,6 +165,9 @@ export const requests = {
   // Only the hidden net window may call this.
   netReport: request<[report: NetReport]>(),
   getOpponentView: request<[], OpponentState>(),
+  // The board's own permanent under the pointer, or null; the pod's
+  // boards ring it. Board only.
+  setPointer: request<[instanceId: string | null]>(),
   // Hands one of the player's permanents to another player in the pod,
   // or gives a borrowed one back to its owner.
   giveControl: request<[instanceId: string, to: string]>(),

@@ -16,6 +16,8 @@ export interface RemotePeer {
   matId: string | null;
   // The back of their cards, the same way; null for the standard back.
   backId?: string | null;
+  // The permanent they are pointing at, by its namespaced instance id.
+  pointer?: string | null;
 }
 
 // What the board shows of the other players. seq increases with every
@@ -52,6 +54,7 @@ interface Peer {
   view: PublicView | null;
   matId: string | null;
   backId: string | null;
+  pointer: string | null;
 }
 
 export const MAX_LOG = 500;
@@ -92,13 +95,15 @@ export class RemoteViews {
         view: known?.view ?? null,
         matId: known?.matId ?? null,
         backId: known?.backId ?? null,
+        pointer: known?.pointer ?? null,
       });
       return this.changed();
     }
     if (
       message.kind !== 'public' &&
       message.kind !== 'bye' &&
-      message.kind !== 'log'
+      message.kind !== 'log' &&
+      message.kind !== 'pointer'
     ) {
       return false;
     }
@@ -115,7 +120,17 @@ export class RemoteViews {
       this.addAction(peer.info.playerId, peer.info.name, message.text);
       return true;
     }
+    if (message.kind === 'pointer') {
+      const pointer =
+        message.instanceId && `${message.from}/${message.instanceId}`;
+      // Taken even when unchanged, so the host still relays it to
+      // players who may have missed the first one.
+      peer.pointer = pointer;
+      return this.changed();
+    }
     peer.view = message.view && namespaceView(message.view, message.from);
+    // A player with no game open points at nothing.
+    if (!peer.view) peer.pointer = null;
     return this.changed();
   };
 
@@ -223,6 +238,7 @@ export class RemoteViews {
         view: peer.view,
         matId: peer.matId,
         backId: peer.backId,
+        pointer: peer.pointer,
       }))
       .sort(bySeat),
     log: this.log,

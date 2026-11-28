@@ -94,6 +94,7 @@ type NetplaySetupHandlers = Pick<
   | 'netResend'
   | 'netReport'
   | 'getOpponentView'
+  | 'setPointer'
   | 'giveControl'
   | 'returnControl'
 >;
@@ -231,9 +232,21 @@ export const setupNetplay = ({
     returnControl: (instanceId: unknown) => {
       if (typeof instanceId === 'string') playTest.returnControl(instanceId);
     },
+    // Only a permanent that is out in the open is ever named.
+    setPointer: (instanceId: unknown) => {
+      if (instanceId !== null && typeof instanceId !== 'string') return;
+      netplay.localPointer(instanceId, (id) =>
+        (playTest.currentPublicView()?.zones.battlefield ?? []).some(
+          (card) => card.instanceId === id
+        )
+      );
+    },
   };
 
-  const guards: SenderGuards = { netReport: netWindow.isNetSender };
+  const guards: SenderGuards = {
+    netReport: netWindow.isNetSender,
+    setPointer: playTest.isBoardSender,
+  };
 
   return { netplay, netWindow, handlers, guards };
 };

@@ -188,6 +188,7 @@ const OpponentsRow = ({
             selfId={selfId}
             names={names}
             hidden={isHidden(peer.info.playerId)}
+            pointer={peer.pointer ?? null}
             log={log}
             logOpen={logOpen}
             matId={peer.matId}

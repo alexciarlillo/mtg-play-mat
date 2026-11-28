@@ -1,7 +1,7 @@
 import type { CardView, Position, ZoneId } from '@shared/game';
 import type { TokenSearchResult } from '@shared/types/cards';
 import classNames from 'classnames';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Draggable, {
   type DraggableEvent,
   type DraggableEventHandler,
@@ -23,6 +23,7 @@ import {
   selectionMenu,
 } from './battlefieldMenu';
 import CounterControls from './CounterControls';
+import { pointAt, pointAway } from './pointer';
 import { dropZoneAt } from './dropZones';
 import {
   type Offset,
@@ -237,6 +238,10 @@ const BattlefieldCard = ({
     return undefined;
   });
 
+  // A card that leaves the field while pointed at never gets mouseleave.
+  const { instanceId } = card;
+  useEffect(() => () => pointAway(instanceId), [instanceId]);
+
   const together = selected ? selection?.groupOf(card) : null;
   const single = battlefieldMenu(card, {
     onAddCounter,
@@ -292,7 +297,14 @@ const BattlefieldCard = ({
           data-testid="battlefield-card"
           data-attached-to={card.attachedTo ?? undefined}
           data-selected={selected || undefined}
-          {...hoverKeys}
+          onMouseEnter={() => {
+            hoverKeys.onMouseEnter();
+            pointAt(instanceId);
+          }}
+          onMouseLeave={() => {
+            hoverKeys.onMouseLeave();
+            pointAway(instanceId);
+          }}
           className={classNames('group absolute left-0 top-0', {
             'z-20': dragging || follow,
           })}

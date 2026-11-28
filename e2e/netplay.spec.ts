@@ -287,6 +287,26 @@ test('each board shows the other side live, read-only', async () => {
   await guestBoard.mouse.move(2, 2);
 });
 
+test('the other board rings the permanent its player points at', async () => {
+  const [hostBoard, guestBoard] = await Promise.all([
+    page(host, 'board.html'),
+    page(guest, 'board.html'),
+  ]);
+  const mine = ownField(hostBoard).first();
+  const id = await mine.getAttribute('data-instance-id');
+  const theirs = guestBoard
+    .getByTestId('opponent-card')
+    .filter({ has: guestBoard.locator(`[data-instance-id$="/${id}"]`) });
+  await expect(theirs).toHaveCount(1);
+  await expect(theirs).not.toHaveAttribute('data-pointed');
+
+  await mine.hover();
+  await expect(theirs).toHaveAttribute('data-pointed', 'true');
+
+  await hostBoard.mouse.move(2, 2);
+  await expect(theirs).not.toHaveAttribute('data-pointed');
+});
+
 test('each player’s actions show in the log on both boards', async () => {
   const [hostBoard, hostHand, guestBoard] = await Promise.all([
     page(host, 'board.html'),

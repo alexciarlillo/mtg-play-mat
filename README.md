@@ -324,7 +324,9 @@ list.
 
 Hosting is independent of the play test. Once players are connected and have a game
 open, each board shows the other players' battlefields, graveyards, exile, command
-zones, life, mulligans, and hand, library and sideboard counts, read-only. With one opponent the
+zones, life, mulligans, and hand, library and sideboard counts, read-only. The permanent
+another player points at on their own battlefield glows on your board, so "this one" needs no
+describing; only builds that know about it are sent it. With one opponent the
 board splits in two. With two or three opponents they sit in a row across the top, in
 turn order, each scaled to fit. Each player sends only their own public view, so
 hand contents and library order never leave the machine. In a Commander game you can
