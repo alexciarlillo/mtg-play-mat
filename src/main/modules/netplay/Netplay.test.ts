@@ -627,7 +627,7 @@ describe('Netplay guest', () => {
       playerId: 'bob',
       name: 'Bob',
       appVersion: '9.9.9',
-      features: ['control', 'reveal', 'dice', 'pointer'],
+      features: ['control', 'reveal', 'dice', 'pointer', 'turn'],
     });
     expect(pub).toMatchObject({ seq: 2, kind: 'public', view: view('bob') });
     expect(t.state()).toMatchObject({
@@ -1767,6 +1767,73 @@ describe('Netplay pointers', () => {
     say(t, 1, raw('carol', 2, { kind: 'pointer', instanceId: 'carol:7' }));
     const carol = t.opponent()?.peers.find((p) => p.info.playerId === 'carol');
     expect(carol?.pointer).toBe('carol/carol:7');
+  });
+});
+
+describe('Netplay ending a turn', () => {
+  const helloWith = (from: string, features: string[], seq = 1) =>
+    raw(from, seq, {
+      kind: 'hello',
+      playerId: from,
+      name: names[from],
+      appVersion: '1',
+      features,
+    });
+
+  const publicOf = (from: string, seq: number) =>
+    raw(from, seq, { kind: 'public', view: view(from) });
+
+  const lastLog = (t: Harness) => {
+    const entry = t.opponent()?.log.at(-1);
+    return entry?.kind === 'action' ? entry.text : null;
+  };
+
+  it('just logs it with nobody else at the table', () => {
+    const t = setup();
+    t.netplay.endTurn();
+    expect(lastLog(t)).toBe('ended their turn');
+    expect(t.opponent()?.turn ?? null).toBeNull();
+  });
+
+  it('as the host, names the next player and tells those who can show it', async () => {
+    const t = await hostWith({ 2: 'bob', 3: 'carol' });
+    say(t, 2, helloWith('bob', ['turn'], 5));
+    say(t, 2, publicOf('bob', 6));
+    say(t, 3, publicOf('carol', 2));
+
+    t.netplay.endTurn();
+
+    expect(lastLog(t)).toBe('ended their turn; Bob is up');
+    expect(t.opponent()?.turn).toMatchObject({ by: 'alice', to: 'bob' });
+    const turns = t.sends().filter((c) => JSON.parse(c.data).kind === 'turn');
+    expect(turns.map((c) => [c.seats, JSON.parse(c.data).to])).toEqual([
+      [[2], 'bob'],
+    ]);
+    // The log line itself goes to everyone, older builds too.
+    expect(t.sentTo(3).some((m) => m.kind === 'log')).toBe(true);
+  });
+
+  it('as the host, passes a guest’s turn on and shows it', async () => {
+    const t = await hostWith({ 2: 'bob', 3: 'carol' });
+    say(t, 3, helloWith('carol', ['turn'], 5));
+    const before = t.sends().length;
+    const data = raw('bob', 2, { kind: 'turn', to: 'carol' });
+    say(t, 2, data);
+    expect(t.sends().slice(before)).toEqual([{ op: 'send', seats: [3], data }]);
+    expect(t.opponent()?.turn).toMatchObject({ by: 'bob', to: 'carol' });
+  });
+
+  it('as a guest, hears that it is up', async () => {
+    const t = await guestIn([
+      ['alice', 1],
+      ['bob', 2],
+    ]);
+    say(t, 1, raw('alice', 3, { kind: 'turn', to: 'bob' }));
+    expect(t.opponent()?.turn).toMatchObject({
+      by: 'alice',
+      byName: 'Alice',
+      to: 'bob',
+    });
   });
 });
 

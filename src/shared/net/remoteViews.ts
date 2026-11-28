@@ -35,6 +35,15 @@ export type TableEntry =
     }
   | { kind: 'roll'; id: number; at: number; event: TableEvent };
 
+// The latest turn handed on in the pod: who ended theirs, and who is up.
+export interface TurnPass {
+  // Increases with every pass, so a board can tell a new one apart.
+  id: number;
+  by: PlayerId;
+  byName: string;
+  to: PlayerId;
+}
+
 export interface OpponentState {
   seq: number;
   selfSeat: number | null;
@@ -46,6 +55,8 @@ export interface OpponentState {
   // Set for a guest: what the host's build can do, which decides the
   // rolls on offer; null until the host has said hello.
   hostFeatures?: string[] | null;
+  // Null until someone in this pod ends a turn.
+  turn?: TurnPass | null;
 }
 
 interface Peer {
@@ -58,6 +69,9 @@ interface Peer {
 }
 
 export const MAX_LOG = 500;
+
+// Larger than any seat number, so seats count round from the local one.
+const MAX_ROUND = 16;
 
 const bySeat = (a: RemotePeer, b: RemotePeer) =>
   (a.seat ?? Infinity) - (b.seat ?? Infinity) ||
@@ -75,6 +89,10 @@ export class RemoteViews {
   private entryId = 0;
 
   private rev = 0;
+
+  private turn: TurnPass | null = null;
+
+  private turnId = 0;
 
   constructor(
     private readonly selfId: () => PlayerId,
@@ -103,7 +121,8 @@ export class RemoteViews {
       message.kind !== 'public' &&
       message.kind !== 'bye' &&
       message.kind !== 'log' &&
-      message.kind !== 'pointer'
+      message.kind !== 'pointer' &&
+      message.kind !== 'turn'
     ) {
       return false;
     }
@@ -114,10 +133,18 @@ export class RemoteViews {
 
     if (message.kind === 'bye') {
       this.peers.delete(message.from);
+      this.forgetTurnOf([message.from]);
       return this.changed();
     }
     if (message.kind === 'log') {
       this.addAction(peer.info.playerId, peer.info.name, message.text);
+      return true;
+    }
+    if (message.kind === 'turn') {
+      // Only ever to someone at this table.
+      const to = message.to;
+      if (to !== this.selfId() && !this.peers.has(to)) return false;
+      this.passTurn(peer.info.playerId, peer.info.name, to);
       return true;
     }
     if (message.kind === 'pointer') {
@@ -142,6 +169,7 @@ export class RemoteViews {
       .filter((peer) => !listed.has(peer.info.playerId))
       .map((peer) => peer.info);
     dropped.forEach((info) => this.peers.delete(info.playerId));
+    this.forgetTurnOf(dropped.map((info) => info.playerId));
     this.seats = new Map(roster.map((entry) => [entry.playerId, entry.seat]));
     this.changed();
     return dropped;
@@ -168,8 +196,23 @@ export class RemoteViews {
     return this.changed();
   };
 
-  remove = (playerId: PlayerId): boolean =>
-    this.peers.delete(playerId) && this.changed();
+  remove = (playerId: PlayerId): boolean => {
+    if (!this.peers.delete(playerId)) return false;
+    this.forgetTurnOf([playerId]);
+    return this.changed();
+  };
+
+  // Nobody holds a turn handed to a player who has left.
+  private forgetTurnOf = (gone: PlayerId[]) => {
+    if (this.turn && gone.includes(this.turn.to)) this.turn = null;
+  };
+
+  // A turn handed on, by a peer or by the local player.
+  passTurn = (by: PlayerId, byName: string, to: PlayerId) => {
+    this.turnId += 1;
+    this.turn = { id: this.turnId, by, byName, to };
+    this.changed();
+  };
 
   addEvent = (event: TableEvent) => {
     this.append({ kind: 'roll', id: this.nextId(), at: this.now(), event });
@@ -218,11 +261,27 @@ export class RemoteViews {
     if (this.peers.size === 0 && this.seats.size === 0) return false;
     this.peers.clear();
     this.seats.clear();
+    this.turn = null;
     return this.changed();
   };
 
   peer = (playerId: PlayerId): PeerInfo | null =>
     this.peers.get(playerId)?.info ?? null;
+
+  // Who is up after the local player: the next seat round the table
+  // with a game open. Null with nobody else playing.
+  nextPlayer = (): PlayerId | null => {
+    const self = this.seats.get(this.selfId());
+    const playing = this.snapshot().peers.filter(
+      (peer) => peer.view !== null && peer.seat !== null
+    );
+    if (self === undefined || playing.length === 0) return null;
+    const after = (seat: number) => (seat - self + MAX_ROUND) % MAX_ROUND;
+    const next = playing.reduce((best, peer) =>
+      after(peer.seat as number) < after(best.seat as number) ? peer : best
+    );
+    return next.info.playerId;
+  };
 
   get connectedPeers(): PeerInfo[] {
     return this.snapshot().peers.map((peer) => peer.info);
@@ -242,6 +301,7 @@ export class RemoteViews {
       }))
       .sort(bySeat),
     log: this.log,
+    turn: this.turn,
   });
 
   private nextId = () => {

@@ -85,6 +85,7 @@ describe('RemoteViews', () => {
       selfSeat: null,
       peers: [],
       log: [],
+      turn: null,
     });
   });
 
@@ -305,6 +306,89 @@ describe('RemoteViews pointers', () => {
     expect(peer(remote, 'bob')?.pointer).toBe('bob/bob:1');
     remote.receive({ v: 2, seq: 5, from: 'bob', kind: 'public', view: null });
     expect(peer(remote, 'bob')?.pointer).toBeNull();
+  });
+});
+
+describe('RemoteViews turns', () => {
+  const roster = (remote: RemoteViews, seats: [string, number][]) =>
+    remote.setRoster(
+      seats.map(([playerId, seat]) => ({
+        playerId,
+        name: names[playerId],
+        seat,
+      }))
+    );
+
+  it('finds the next seat round the table with a game open', () => {
+    const remote = store();
+    roster(remote, [
+      ['bob', 1],
+      ['alice', 2],
+      ['carol', 3],
+      ['dave', 4],
+    ]);
+    ['bob', 'carol', 'dave'].forEach((id, i) => {
+      remote.receive(hello(10 + i * 2, id));
+      remote.receive(pub(11 + i * 2, 20, id));
+    });
+    expect(remote.nextPlayer()).toBe('carol');
+
+    remote.receive({
+      v: 2,
+      seq: 30,
+      from: 'carol',
+      kind: 'public',
+      view: null,
+    });
+    expect(remote.nextPlayer()).toBe('dave');
+
+    remote.receive({ v: 2, seq: 31, from: 'dave', kind: 'public', view: null });
+    // Round past the last seat to the first.
+    expect(remote.nextPlayer()).toBe('bob');
+  });
+
+  it('has nobody next without a seat or anyone else playing', () => {
+    const remote = store();
+    expect(remote.nextPlayer()).toBeNull();
+    roster(remote, [
+      ['alice', 1],
+      ['bob', 2],
+    ]);
+    remote.receive(hello(1));
+    expect(remote.nextPlayer()).toBeNull();
+  });
+
+  it('takes a pass to someone at the table, and forgets it on clear', () => {
+    const remote = store();
+    remote.receive(hello(1));
+    const turn = (seq: number, to: string): NetMessage => ({
+      v: 2,
+      seq,
+      from: 'bob',
+      kind: 'turn',
+      to,
+    });
+    expect(remote.receive(turn(2, 'zed'))).toBe(false);
+    expect(remote.receive(turn(3, 'alice'))).toBe(true);
+    expect(remote.snapshot().turn).toEqual({
+      id: 1,
+      by: 'bob',
+      byName: 'Bob',
+      to: 'alice',
+    });
+    remote.clear();
+    expect(remote.snapshot().turn).toBeNull();
+  });
+
+  it('forgets a turn handed to a player who leaves', () => {
+    const remote = store();
+    remote.receive(hello(1));
+    remote.receive(hello(1, 'carol'));
+    remote.passTurn('alice', 'Alice', 'carol');
+    remote.remove('bob');
+    expect(remote.snapshot().turn?.to).toBe('carol');
+    remote.remove('carol');
+    expect(remote.snapshot().turn).toBeNull();
   });
 });
 

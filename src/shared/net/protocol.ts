@@ -61,11 +61,16 @@ export const FEATURE_DICE = 'dice';
 // sent to, and relayed to, players whose build announces it.
 export const FEATURE_POINTER = 'pointer';
 
+// A player ending their turn and naming who is up next. Like a pointer,
+// only sent to, and relayed to, players whose build announces it.
+export const FEATURE_TURN = 'turn';
+
 export const localFeatures: readonly string[] = [
   FEATURE_CONTROL,
   FEATURE_REVEAL,
   FEATURE_DICE,
   FEATURE_POINTER,
+  FEATURE_TURN,
 ];
 
 // Instance ids are short counters, but leave room for any scheme.
@@ -169,7 +174,10 @@ export type NetPayload =
   | { kind: 'reveal'; to: PlayerId; change: RevealChange }
   // The sender's permanent under their pointer, by their own instance id,
   // or null for none. Added within v2, behind FEATURE_POINTER.
-  | { kind: 'pointer'; instanceId: string | null };
+  | { kind: 'pointer'; instanceId: string | null }
+  // The sender ended their turn and passes it to the named player. The
+  // log line goes as an ordinary log message. Behind FEATURE_TURN.
+  | { kind: 'turn'; to: PlayerId };
 
 export type NetMessage = Envelope & NetPayload;
 
@@ -708,6 +716,8 @@ export const parseNetMessage = (raw: unknown): NetMessage => {
             ? null
             : text(fields, 'instanceId', { max: MAX_POINTER_ID }),
       };
+    case 'turn':
+      return { ...envelope, kind: 'turn', to: text(fields, 'to') };
     case 'log': {
       const line = cleanLogText(text(fields, 'text', { max: MAX_LOG_TEXT }));
       if (line.length === 0) fail('log text is empty');

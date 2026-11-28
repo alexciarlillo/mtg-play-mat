@@ -366,6 +366,12 @@ whatever room the opponents row has left over, so dragging the row taller buys m
 history without taking anything from the counts above it, and **Log** folds it away
 (for every seat at once) when it is more noise than context.
 
+**End turn** sits in the player panel whenever **Track turns and phases** is off. It puts
+"Alice ended their turn; Bob is up" in every log, naming the next seat round the table that
+has a game open, and Bob's board shows a **Your turn** banner (click it away, or it fades).
+Every board marks whose turn it is: **Their turn** on that opponent's seat, **Your turn** by
+your own button. Older builds get the log line but no banner.
+
 **d4, d6, d8, d12, d20, 2d6, Planar, Coin, dN** ask the host to roll (or press **1**
 coin, **2** d6, **3** 2d6, **4** d20); the result and who asked for it appear on every
 board. A host on an older version rolls 2d6 as two separate d6 and can't roll the

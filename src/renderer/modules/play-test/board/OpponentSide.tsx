@@ -231,6 +231,7 @@ const OpponentSide = ({
   names = {},
   hidden = false,
   pointer = null,
+  upNow = false,
   log = [],
   logOpen = false,
   matId = null,
@@ -255,6 +256,8 @@ const OpponentSide = ({
   hidden?: boolean;
   // The permanent they are pointing at on their board, if any.
   pointer?: string | null;
+  // They were the last to be handed the turn.
+  upNow?: boolean;
   // The whole table history; the seat picks out its own player's part.
   log?: TableEntry[];
   logOpen?: boolean;
@@ -337,6 +340,14 @@ const OpponentSide = ({
       )}
     >
       {peer.name}
+      {upNow && (
+        <span
+          data-testid="opponent-turn-chip"
+          className="ml-1.5 inline-block rounded bg-emerald-400 px-1 align-middle text-[10px] font-bold text-slate-900"
+        >
+          Their turn
+        </span>
+      )}
     </div>
   );
 

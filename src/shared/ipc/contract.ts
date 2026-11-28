@@ -162,6 +162,9 @@ export const requests = {
   netResend: request<[]>(),
   // The host rolls; the result shows up in the table log.
   netRoll: request<[request: RollRequest]>(),
+  // Logs the end of the player's turn and tells whoever is up next.
+  // Board only.
+  endTurn: request<[]>(),
   // Only the hidden net window may call this.
   netReport: request<[report: NetReport]>(),
   getOpponentView: request<[], OpponentState>(),
