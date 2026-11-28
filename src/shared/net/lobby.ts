@@ -1,6 +1,7 @@
 import {
   HOST_SEAT,
   MAX_SEATS,
+  MAX_TABLE_SEATS,
   type PeerInfo,
   type RosterEntry,
 } from './protocol';
@@ -65,6 +66,8 @@ export interface NetState {
   // Whether a relay server is configured at all; without one, lobby
   // codes cannot work and the page says so instead of failing later.
   relayReady: boolean;
+  // A guest who joined to watch: no game of theirs is shared.
+  spectating: boolean;
 }
 
 export const idleNetState: NetState = {
@@ -80,10 +83,17 @@ export const idleNetState: NetState = {
   lobbyCode: null,
   pendingLobbyCode: null,
   relayReady: false,
+  spectating: false,
 };
 
 export const guestSeats = Array.from(
   { length: MAX_SEATS - HOST_SEAT },
+  (_, i) => HOST_SEAT + 1 + i
+);
+
+// A relay lobby also seats spectators, after the players' seats.
+export const relaySeats = Array.from(
+  { length: MAX_TABLE_SEATS - HOST_SEAT },
   (_, i) => HOST_SEAT + 1 + i
 );
 
@@ -149,7 +159,7 @@ export const parseNetReport = (input: unknown): NetReport | null => {
     typeof seat !== 'number' ||
     !Number.isInteger(seat) ||
     seat < HOST_SEAT ||
-    seat > MAX_SEATS
+    seat > MAX_TABLE_SEATS
   ) {
     return null;
   }

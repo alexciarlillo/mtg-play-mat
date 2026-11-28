@@ -5,6 +5,7 @@ import {
   LOBBY_CODE_LENGTH,
   normalizeLobbyCode,
 } from '@shared/net/lobbyCode';
+import { HOST_SEAT, MAX_SEATS } from '@shared/net/protocol';
 import classNames from 'classnames';
 import { type FormEvent, type ReactNode, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -182,6 +183,7 @@ const Seat = ({ seat }: { seat: SeatState }) => {
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-medium text-green-800">
             {seat.player ? seat.player.name : 'Connected, saying hello…'}
+            {seat.player?.spectator && ' (watching)'}
           </span>
           {remove}
         </div>
@@ -232,17 +234,28 @@ const Seat = ({ seat }: { seat: SeatState }) => {
   );
 };
 
-const Players = ({ state }: { state: NetState }) =>
-  state.players.length > 1 ? (
-    <ol data-testid="pod-players" className="text-sm text-gray-700">
-      {state.players.map((p) => (
-        <li key={p.playerId}>
-          Seat {p.seat}: {p.name}
-          {p.seat === 1 ? ' (host)' : ''}
-        </li>
-      ))}
-    </ol>
-  ) : null;
+const Players = ({ state }: { state: NetState }) => {
+  if (state.players.length <= 1) return null;
+  const playing = state.players.filter((p) => !p.spectator);
+  const watching = state.players.filter((p) => p.spectator);
+  return (
+    <div className="space-y-1 text-sm text-gray-700">
+      <ol data-testid="pod-players">
+        {playing.map((p) => (
+          <li key={p.playerId}>
+            Seat {p.seat}: {p.name}
+            {p.seat === 1 ? ' (host)' : ''}
+          </li>
+        ))}
+      </ol>
+      {watching.length > 0 && (
+        <p data-testid="pod-spectators">
+          Watching: {watching.map((p) => p.name).join(', ')}
+        </p>
+      )}
+    </div>
+  );
+};
 
 const ResendButton = () => (
   <button
@@ -252,6 +265,20 @@ const ResendButton = () => (
   >
     Resend state
   </button>
+);
+
+type JoinAs = 'play' | 'watch';
+
+// A spectator shares nothing, so there is no state to resend.
+const WatchingNotice = () => (
+  <div
+    role="status"
+    data-testid="watching-notice"
+    className="rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-900"
+  >
+    You are watching. Every player&apos;s board is in the spectator window;
+    close it, or Leave, to stop watching.
+  </div>
 );
 
 // Connecting works without a game, but others see an empty side until
@@ -274,11 +301,15 @@ interface PanelProps {
 }
 
 const InviteCodePanel = ({ state, gameOpen, onNeedDeck }: PanelProps) => {
-  const [joining, setJoining] = useState(false);
+  const [joining, setJoining] = useState<JoinAs | null>(null);
   const { role, phase } = state;
   const idle = role === null || phase === 'ended';
-  const showJoin = idle && (joining || state.pendingInvite !== null);
-  const notice = !gameOpen && (!idle || showJoin) ? <NoGameNotice /> : null;
+  const showJoin = idle && (joining !== null || state.pendingInvite !== null);
+  const watch = joining === 'watch';
+  const notice =
+    !gameOpen && !state.spectating && !watch && (!idle || showJoin) ? (
+      <NoGameNotice />
+    ) : null;
 
   if (role === 'host') {
     return (
@@ -297,7 +328,7 @@ const InviteCodePanel = ({ state, gameOpen, onNeedDeck }: PanelProps) => {
     return (
       <div className="space-y-4">
         {notice}
-        <ResendButton />
+        {state.spectating ? <WatchingNotice /> : <ResendButton />}
         <Players state={state} />
       </div>
     );
@@ -325,7 +356,7 @@ const InviteCodePanel = ({ state, gameOpen, onNeedDeck }: PanelProps) => {
           type="button"
           className={primary}
           onClick={() => {
-            setJoining(false);
+            setJoining(null);
             if (!gameOpen) onNeedDeck();
             call(window.api.netHost());
           }}
@@ -336,22 +367,29 @@ const InviteCodePanel = ({ state, gameOpen, onNeedDeck }: PanelProps) => {
           type="button"
           className={secondary}
           onClick={() => {
-            setJoining(true);
+            setJoining('play');
             if (!gameOpen) onNeedDeck();
           }}
         >
           Join a game
+        </button>
+        <button
+          type="button"
+          className={secondary}
+          onClick={() => setJoining('watch')}
+        >
+          Watch a game
         </button>
       </div>
       {notice}
       {showJoin && (
         <Step title="Paste the invite from the host">
           <CodeInput
-            key={state.pendingInvite ?? ''}
+            key={`${state.pendingInvite ?? ''}-${watch}`}
             label="Invite to join"
-            submitLabel="Join"
+            submitLabel={watch ? 'Watch' : 'Join'}
             initial={state.pendingInvite ?? ''}
-            onSubmit={(code) => call(window.api.netJoin(code))}
+            onSubmit={(code) => call(window.api.netJoin(code, watch))}
           />
         </Step>
       )}
@@ -397,14 +435,20 @@ const LobbyCode = ({ code }: { code: string }) => (
   </div>
 );
 
-const JoinByCode = ({ initial }: { initial: string }) => {
+const JoinByCode = ({
+  initial,
+  watch,
+}: {
+  initial: string;
+  watch: boolean;
+}) => {
   const [code, setCode] = useState(initial);
   return (
     <form
       className="space-y-2"
       onSubmit={(e) => {
         e.preventDefault();
-        call(window.api.netJoinLobby(code));
+        call(window.api.netJoinLobby(code, watch));
       }}
     >
       <input
@@ -421,7 +465,7 @@ const JoinByCode = ({ initial }: { initial: string }) => {
           className={primary}
           disabled={normalizeLobbyCode(code) === null}
         >
-          Join
+          {watch ? 'Watch' : 'Join'}
         </button>
       </div>
     </form>
@@ -430,8 +474,12 @@ const JoinByCode = ({ initial }: { initial: string }) => {
 
 // Relay seats have no invite of their own: they are empty until someone
 // types the code, so this only reports who is in and who is missing.
+// Only players count against the table; spectators fill the rest.
 const RelaySeats = ({ seats }: { seats: SeatState[] }) => {
-  const free = seats.filter((seat) => seat.phase !== 'connected').length;
+  const players = seats.filter(
+    (seat) => seat.phase === 'connected' && !seat.player?.spectator
+  ).length;
+  const free = Math.max(0, MAX_SEATS - HOST_SEAT - players);
   return (
     <div className="space-y-2">
       {seats
@@ -446,6 +494,7 @@ const RelaySeats = ({ seats }: { seats: SeatState[] }) => {
             <span className="text-sm font-medium text-green-800">
               Seat {seat.seat}:{' '}
               {seat.player ? seat.player.name : 'Connected, saying hello…'}
+              {seat.player?.spectator && ' (watching)'}
             </span>
             <button
               type="button"
@@ -461,6 +510,9 @@ const RelaySeats = ({ seats }: { seats: SeatState[] }) => {
           ? 'The table is full.'
           : `${free} ${free === 1 ? 'seat' : 'seats'} still free.`}
       </p>
+      <p className="text-xs text-gray-500">
+        Others can watch with the same code: they pick Watch a game.
+      </p>
     </div>
   );
 };
@@ -470,11 +522,16 @@ const LobbyCodePanel = ({
   gameOpen,
   onNeedDeck,
 }: PanelProps): ReactNode => {
-  const [joining, setJoining] = useState(false);
+  const [joining, setJoining] = useState<JoinAs | null>(null);
   const { role, phase } = state;
   const idle = role === null || phase === 'ended';
-  const showJoin = idle && (joining || state.pendingLobbyCode !== null);
-  const notice = !gameOpen && (!idle || showJoin) ? <NoGameNotice /> : null;
+  const showJoin =
+    idle && (joining !== null || state.pendingLobbyCode !== null);
+  const watch = joining === 'watch';
+  const notice =
+    !gameOpen && !state.spectating && !watch && (!idle || showJoin) ? (
+      <NoGameNotice />
+    ) : null;
 
   if (role === 'host') {
     return (
@@ -500,7 +557,7 @@ const LobbyCodePanel = ({
         {notice}
         {phase === 'connected' ? (
           <>
-            <ResendButton />
+            {state.spectating ? <WatchingNotice /> : <ResendButton />}
             <Players state={state} />
           </>
         ) : (
@@ -521,7 +578,7 @@ const LobbyCodePanel = ({
           className={primary}
           disabled={!state.relayReady}
           onClick={() => {
-            setJoining(false);
+            setJoining(null);
             if (!gameOpen) onNeedDeck();
             call(window.api.netHostLobby());
           }}
@@ -533,18 +590,33 @@ const LobbyCodePanel = ({
           className={secondary}
           disabled={!state.relayReady}
           onClick={() => {
-            setJoining(true);
+            setJoining('play');
             if (!gameOpen) onNeedDeck();
           }}
         >
           Join a game
         </button>
+        <button
+          type="button"
+          className={secondary}
+          disabled={!state.relayReady}
+          onClick={() => setJoining('watch')}
+        >
+          Watch a game
+        </button>
       </div>
       {notice}
       {showJoin && (
-        <Step title="Type the code the host gave you">
+        <Step
+          title={
+            watch
+              ? 'Type the code of the game to watch'
+              : 'Type the code the host gave you'
+          }
+        >
           <JoinByCode
-            key={state.pendingLobbyCode ?? ''}
+            key={`${state.pendingLobbyCode ?? ''}-${watch}`}
+            watch={watch}
             initial={
               state.pendingLobbyCode
                 ? formatLobbyCode(state.pendingLobbyCode)

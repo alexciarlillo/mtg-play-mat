@@ -322,7 +322,8 @@ against its original sender, and the host binds each link to the player who said
 hello on it, so nobody can speak for someone else. The host sends everyone the seat
 list.
 
-Hosting is independent of the play test. Once players are connected and have a game
+Hosting is independent of the play test. Others can also join just to watch; see
+[Spectators](#spectators). Once players are connected and have a game
 open, each board shows the other players' battlefields, graveyards, exile, command
 zones, life, mulligans, and hand, library and sideboard counts, read-only. The permanent
 another player points at on their own battlefield glows on your board, so "this one" needs no
@@ -380,6 +381,22 @@ hello); older guests don't see 2d6 or planar rolls. **Resend state** re-sends yo
 **Leave** disconnects: when a guest leaves, only their seat is removed and the host can
 invite that seat again. When the host leaves, the pod ends for everyone.
 Players on a different protocol version get a "version mismatch" message.
+
+### Spectators
+
+**Watch a game** (on either tab) joins without playing: no deck, no game of your own. Once
+seated, a spectator window shows every player's side of the table — one above the other for
+two players, a two by two grid for a pod — with the table log, pointers and whose turn it is.
+A spectator sees exactly what an opponent would see of each player, and sends nothing but
+hello and goodbye: they never appear as an opponent, can't roll dice, and are never offered a
+reveal or a permanent. The players' table panels say who is watching. Closing the window, or
+**Stop watching**, leaves.
+
+With a lobby code the host asks the relay for eight seats, so up to four spectators fit
+beside four players (seat numbers past four are spectators' or late joiners'); a fifth player
+is turned away and told to watch instead. With invite codes a spectator takes one of the
+three guest seats. A host on an older build can't seat spectators, so a spectator leaves at
+once and says so; older guests in the pod are simply never told about spectators.
 
 Connections use public STUN servers (Google, Twilio) and no TURN relay, so some
 strict networks (symmetric NAT, corporate firewalls) can't connect; the lobby says so.

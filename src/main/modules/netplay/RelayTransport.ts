@@ -6,7 +6,7 @@ import {
 } from '@shared/debug';
 import { normalizeLobbyCode } from '@shared/net/lobbyCode';
 import type { NetCommand, NetReport } from '@shared/net/lobby';
-import { HOST_SEAT, MAX_SEATS } from '@shared/net/protocol';
+import { HOST_SEAT, MAX_TABLE_SEATS } from '@shared/net/protocol';
 import {
   createLobbyUrl,
   encodeRelayFrame,
@@ -330,7 +330,7 @@ export default class RelayTransport implements Transport {
   // A relay seat as this side of the app names it, or null to ignore.
   private localSeat = (seat: number): number | null => {
     if (!this.isHost) return seat === HOST_RELAY_SEAT ? HOST_SEAT : null;
-    return seat > HOST_RELAY_SEAT && seat <= MAX_SEATS ? seat : null;
+    return seat > HOST_RELAY_SEAT && seat <= MAX_TABLE_SEATS ? seat : null;
   };
 
   // Guests address the host's seat; the relay knows it as seat 1 too.

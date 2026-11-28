@@ -57,6 +57,8 @@ export interface OpponentState {
   hostFeatures?: string[] | null;
   // Null until someone in this pod ends a turn.
   turn?: TurnPass | null;
+  // The names of everyone watching rather than playing.
+  spectators?: string[];
 }
 
 interface Peer {
@@ -92,6 +94,8 @@ export class RemoteViews {
 
   private turn: TurnPass | null = null;
 
+  private spectators: string[] = [];
+
   private turnId = 0;
 
   constructor(
@@ -104,6 +108,8 @@ export class RemoteViews {
   receive = (message: NetMessage): boolean => {
     if (message.from === this.selfId()) return false;
     if (message.kind === 'hello') {
+      // A spectator has no side of the table; the roster names them.
+      if (message.spectator) return false;
       const { playerId, name, appVersion, features } = message;
       // A repeated hello (a resend) keeps what is already on the board.
       const known = this.peers.get(playerId);
@@ -171,6 +177,9 @@ export class RemoteViews {
     dropped.forEach((info) => this.peers.delete(info.playerId));
     this.forgetTurnOf(dropped.map((info) => info.playerId));
     this.seats = new Map(roster.map((entry) => [entry.playerId, entry.seat]));
+    this.spectators = roster
+      .filter((entry) => entry.spectator)
+      .map((entry) => entry.name);
     this.changed();
     return dropped;
   };
@@ -261,6 +270,7 @@ export class RemoteViews {
     if (this.peers.size === 0 && this.seats.size === 0) return false;
     this.peers.clear();
     this.seats.clear();
+    this.spectators = [];
     this.turn = null;
     return this.changed();
   };
@@ -302,6 +312,7 @@ export class RemoteViews {
       .sort(bySeat),
     log: this.log,
     turn: this.turn,
+    spectators: this.spectators,
   });
 
   private nextId = () => {

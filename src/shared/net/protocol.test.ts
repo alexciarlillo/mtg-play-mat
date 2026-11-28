@@ -139,6 +139,50 @@ describe('pod messages', () => {
     { playerId: 'carol', name: 'Carol', seat: 4 },
   ];
 
+  it('carries spectators in a hello and a roster, past the players', () => {
+    expect(
+      parseNetMessage(
+        message({
+          kind: 'hello',
+          playerId: 'alice',
+          name: 'A',
+          appVersion: '1',
+          spectator: true,
+        })
+      )
+    ).toMatchObject({ kind: 'hello', spectator: true });
+    expect(
+      parseNetMessage(
+        message({
+          kind: 'hello',
+          playerId: 'alice',
+          name: 'A',
+          appVersion: '1',
+        })
+      )
+    ).not.toHaveProperty('spectator');
+
+    const seated = [1, 2, 3, 4].map((seat) => ({
+      playerId: `p${seat}`,
+      name: `P${seat}`,
+      seat,
+    }));
+    const watching = { playerId: 'w', name: 'W', seat: 8, spectator: true };
+    expect(
+      parseNetMessage(
+        message({ kind: 'roster', players: [...seated, watching] })
+      )
+    ).toMatchObject({ players: [...seated, watching] });
+    expect(() =>
+      parseNetMessage(
+        message({
+          kind: 'roster',
+          players: [...seated, { playerId: 'x', name: 'X', seat: 5 }],
+        })
+      )
+    ).toThrow(/more than 4 players/);
+  });
+
   it('round-trips roster, roll requests, and events', () => {
     const messages: NetMessage[] = [
       { v: 2, seq: 1, from: 'alice', kind: 'roster', players },
@@ -199,7 +243,7 @@ describe('pod messages', () => {
       'a seat out of range',
       message({
         kind: 'roster',
-        players: [{ playerId: 'a', name: 'A', seat: 5 }],
+        players: [{ playerId: 'a', name: 'A', seat: 9 }],
       }),
     ],
     [

@@ -86,13 +86,17 @@ const TableLog = ({
   seen = [],
   onCustomDie,
   planarDie = true,
+  spectators = [],
 }: {
   log: TableEntry[];
   seen?: SeenEntry[];
-  onCustomDie(): void;
+  // Without it the dice are left out: a spectator only reads the table.
+  onCustomDie?(): void;
   // Off when the host's build can't roll the planar die, or isn't known
   // yet. Several dice still work there, rolled one at a time.
   planarDie?: boolean;
+  // Who is watching rather than playing.
+  spectators?: string[];
 }) => {
   const [tab, setTab] = useState<Tab>('log');
   const list = useRef<HTMLOListElement>(null);
@@ -115,37 +119,48 @@ const TableLog = ({
 
   return (
     <section data-testid="table-log" className="flex flex-col gap-1">
-      <div className="grid grid-cols-5 gap-1">
-        {dice.map(({ label, name, request }) => {
-          const unsupported = !planarDie && request.type === 'planar';
-          return (
-            <button
-              key={label}
-              type="button"
-              className={button}
-              aria-label={name}
-              disabled={unsupported}
-              title={
-                unsupported
-                  ? "The host's version of the app can't roll this, or isn't known yet"
-                  : name
-              }
-              onClick={() => requestRoll(request)}
-            >
-              {label}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          className={button}
-          aria-label="Roll another die"
-          title="Roll another die"
-          onClick={onCustomDie}
+      {spectators.length > 0 && (
+        <p
+          data-testid="table-spectators"
+          className="truncate text-xs text-slate-400"
+          title={spectators.join(', ')}
         >
-          dN…
-        </button>
-      </div>
+          Watching: {spectators.join(', ')}
+        </p>
+      )}
+      {onCustomDie && (
+        <div className="grid grid-cols-5 gap-1">
+          {dice.map(({ label, name, request }) => {
+            const unsupported = !planarDie && request.type === 'planar';
+            return (
+              <button
+                key={label}
+                type="button"
+                className={button}
+                aria-label={name}
+                disabled={unsupported}
+                title={
+                  unsupported
+                    ? "The host's version of the app can't roll this, or isn't known yet"
+                    : name
+                }
+                onClick={() => requestRoll(request)}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={button}
+            aria-label="Roll another die"
+            title="Roll another die"
+            onClick={onCustomDie}
+          >
+            dN…
+          </button>
+        </div>
+      )}
       <div role="tablist" aria-label="Table log view" className="flex gap-1">
         {tabs.map(({ id, label }) => (
           <button

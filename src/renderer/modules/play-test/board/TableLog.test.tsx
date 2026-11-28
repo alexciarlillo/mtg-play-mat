@@ -166,4 +166,12 @@ describe('TableLog revealed tab', () => {
     );
     expect(screen.queryByRole('combobox')).toBeNull();
   });
+
+  it('names who is watching, and leaves the dice to the players', () => {
+    render(<TableLog log={[]} spectators={['Carol', 'Dave']} />);
+    expect(screen.getByTestId('table-spectators')).toHaveTextContent(
+      'Watching: Carol, Dave'
+    );
+    expect(screen.queryByRole('button', { name: 'Roll a d20' })).toBeNull();
+  });
 });

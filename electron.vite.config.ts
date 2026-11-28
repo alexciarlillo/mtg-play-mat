@@ -58,6 +58,7 @@ export default defineConfig({
           board: resolve('src/renderer/board.html'),
           hand: resolve('src/renderer/hand.html'),
           net: resolve('src/renderer/net.html'),
+          spectate: resolve('src/renderer/spectate.html'),
         },
       },
     },

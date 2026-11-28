@@ -188,7 +188,7 @@ describe('hosting a lobby', () => {
     ]);
   });
 
-  it('ignores a relay seat the app has no link for', async () => {
+  it('ignores its own seat and takes every guest seat, spectators too', async () => {
     const t = await hosting();
     t.socket()!.deliver({
       ev: 'seated',
@@ -197,10 +197,11 @@ describe('hosting a lobby', () => {
       slots: 4,
       peers: [],
     });
-    // Its own seat, and one past the four this app plays with.
     t.socket()!.deliver({ ev: 'data', from: 1, data: 'echo' });
-    t.socket()!.deliver({ ev: 'peer', seat: 5, state: 'open' });
     expect(t.reports).toHaveLength(1);
+    // Past the four players, seats are for spectators.
+    t.socket()!.deliver({ ev: 'peer', seat: 8, state: 'open' });
+    expect(t.reports.at(-1)).toMatchObject({ type: 'open', seat: 8 });
   });
 
   it('addresses the seats it was given', async () => {
