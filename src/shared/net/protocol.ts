@@ -57,11 +57,19 @@ export const FEATURE_REVEAL = 'reveal';
 // rolls, and older guests drop their results.
 export const FEATURE_DICE = 'dice';
 
+// The permanent a player is pointing at on their own battlefield. Only
+// sent to, and relayed to, players whose build announces it.
+export const FEATURE_POINTER = 'pointer';
+
 export const localFeatures: readonly string[] = [
   FEATURE_CONTROL,
   FEATURE_REVEAL,
   FEATURE_DICE,
+  FEATURE_POINTER,
 ];
+
+// Instance ids are short counters, but leave room for any scheme.
+export const MAX_POINTER_ID = 64;
 
 const MAX_FEATURES = 20;
 
@@ -158,7 +166,10 @@ export type NetPayload =
   | { kind: 'control'; to: PlayerId; change: ControlChange }
   // Cards shown to one player only, routed exactly like control. Added
   // within v2, behind FEATURE_REVEAL.
-  | { kind: 'reveal'; to: PlayerId; change: RevealChange };
+  | { kind: 'reveal'; to: PlayerId; change: RevealChange }
+  // The sender's permanent under their pointer, by their own instance id,
+  // or null for none. Added within v2, behind FEATURE_POINTER.
+  | { kind: 'pointer'; instanceId: string | null };
 
 export type NetMessage = Envelope & NetPayload;
 
@@ -687,6 +698,15 @@ export const parseNetMessage = (raw: unknown): NetMessage => {
         kind: 'reveal',
         to: text(fields, 'to'),
         change: revealChange(fields.change),
+      };
+    case 'pointer':
+      return {
+        ...envelope,
+        kind: 'pointer',
+        instanceId:
+          fields.instanceId === null
+            ? null
+            : text(fields, 'instanceId', { max: MAX_POINTER_ID }),
       };
     case 'log': {
       const line = cleanLogText(text(fields, 'text', { max: MAX_LOG_TEXT }));

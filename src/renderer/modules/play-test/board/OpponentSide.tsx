@@ -130,19 +130,31 @@ const ZoneCount = ({
 const OpponentCard = ({
   card,
   owner,
+  pointed,
 }: {
   card: CardView;
   owner: string | null;
+  // Under their pointer on their own board right now.
+  pointed: boolean;
 }) => {
   const { x, y } = card.position ?? { x: 0, y: 0 };
   return (
     <div
       data-testid="opponent-card"
       data-attached-to={card.attachedTo ?? undefined}
+      data-pointed={pointed || undefined}
       className="absolute left-0 top-0"
       style={{ transform: `translate(${x}px, ${y}px)` }}
     >
-      <Card card={card} size="md" owner={owner} />
+      <Card
+        card={card}
+        size="md"
+        owner={owner}
+        className={classNames({
+          'ring-4 ring-fuchsia-400! shadow-[0_0_18px_6px] shadow-fuchsia-400/70':
+            pointed,
+        })}
+      />
     </div>
   );
 };
@@ -218,6 +230,7 @@ const OpponentSide = ({
   selfId,
   names = {},
   hidden = false,
+  pointer = null,
   log = [],
   logOpen = false,
   matId = null,
@@ -240,6 +253,8 @@ const OpponentSide = ({
   // Board folded away, usually because this player is out of the game.
   // Only the battlefield goes: the panel is how they are still tracked.
   hidden?: boolean;
+  // The permanent they are pointing at on their board, if any.
+  pointer?: string | null;
   // The whole table history; the seat picks out its own player's part.
   log?: TableEntry[];
   logOpen?: boolean;
@@ -424,6 +439,7 @@ const OpponentSide = ({
                       key={card.instanceId}
                       card={card}
                       owner={ownerLabel(card, peer.playerId, owners)}
+                      pointed={card.instanceId === pointer}
                     />
                   ))}
                 </>

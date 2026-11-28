@@ -93,6 +93,27 @@ describe('OpponentSide', () => {
     ).toHaveStyle({ transform: `translateX(${offsetX}px)` });
   });
 
+  it('rings the permanent they are pointing at, and only that one', () => {
+    const other = { ...card, instanceId: 'p2:9', position: { x: 200, y: 0 } };
+    const own = {
+      ...view,
+      zones: { ...view.zones, battlefield: [card, other] },
+    };
+    const ui = (pointer: string | null) => (
+      <ContextMenuProvider>
+        <OpponentSide peer={peer} view={own} pointer={pointer} />
+      </ContextMenuProvider>
+    );
+    const { rerender } = render(ui('p2:9'));
+    const cards = screen.getAllByTestId('opponent-card');
+    expect(cards.map((c) => c.dataset.pointed)).toEqual([undefined, 'true']);
+
+    rerender(ui(null));
+    expect(
+      screen.queryAllByTestId('opponent-card').filter((c) => c.dataset.pointed)
+    ).toEqual([]);
+  });
+
   it('shows how many cards wait in the sideboard, and nothing else', () => {
     renderSide(false);
     expect(

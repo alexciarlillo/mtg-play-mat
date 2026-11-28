@@ -21,6 +21,7 @@ import {
   VersionError,
   MAX_DIE_SIDES,
   MAX_LOG_TEXT,
+  MAX_POINTER_ID,
   MAX_MAT_DATA_CHARS,
 } from './protocol';
 
@@ -288,6 +289,35 @@ describe('pod messages', () => {
     [
       'an overlong log text',
       message({ kind: 'log', text: 'x'.repeat(MAX_LOG_TEXT + 1) }),
+    ],
+  ])('rejects %s', (_label, raw) => {
+    expect(() => parseNetMessage(raw)).toThrow(/bad message/);
+  });
+
+  it('round-trips a pointer, or none', () => {
+    expect(
+      parseNetMessage(message({ kind: 'pointer', instanceId: 'p1:4', x: 1 }))
+    ).toEqual({
+      v: 2,
+      seq: 1,
+      from: 'alice',
+      kind: 'pointer',
+      instanceId: 'p1:4',
+    });
+    expect(
+      parseNetMessage(message({ kind: 'pointer', instanceId: null }))
+    ).toMatchObject({ kind: 'pointer', instanceId: null });
+  });
+
+  it.each([
+    ['a missing pointer', message({ kind: 'pointer' })],
+    ['a numeric pointer', message({ kind: 'pointer', instanceId: 4 })],
+    [
+      'an overlong pointer',
+      message({
+        kind: 'pointer',
+        instanceId: 'x'.repeat(MAX_POINTER_ID + 1),
+      }),
     ],
   ])('rejects %s', (_label, raw) => {
     expect(() => parseNetMessage(raw)).toThrow(/bad message/);

@@ -270,6 +270,44 @@ describe('RemoteViews', () => {
   });
 });
 
+describe('RemoteViews pointers', () => {
+  const pointer = (
+    seq: number,
+    instanceId: string | null,
+    from = 'bob'
+  ): NetMessage => ({ v: 2, seq, from, kind: 'pointer', instanceId });
+
+  it('names the pointed card by its namespaced id', () => {
+    const remote = store();
+    remote.receive(hello(1));
+    remote.receive(pub(2, 20));
+    expect(remote.receive(pointer(3, 'bob:1'))).toBe(true);
+    expect(peer(remote, 'bob')?.pointer).toBe('bob/bob:1');
+    expect(remote.receive(pointer(5, null))).toBe(true);
+    expect(peer(remote, 'bob')?.pointer).toBeNull();
+  });
+
+  it('drops a stale pointer and one from a stranger', () => {
+    const remote = store();
+    expect(remote.receive(pointer(1, 'bob:1'))).toBe(false);
+    remote.receive(hello(2));
+    remote.receive(pointer(4, 'bob:2'));
+    expect(remote.receive(pointer(3, 'bob:1'))).toBe(false);
+    expect(peer(remote, 'bob')?.pointer).toBe('bob/bob:2');
+  });
+
+  it('forgets the pointer when the game closes, and keeps it on a hello', () => {
+    const remote = store();
+    remote.receive(hello(1));
+    remote.receive(pub(2, 20));
+    remote.receive(pointer(3, 'bob:1'));
+    remote.receive(hello(4));
+    expect(peer(remote, 'bob')?.pointer).toBe('bob/bob:1');
+    remote.receive({ v: 2, seq: 5, from: 'bob', kind: 'public', view: null });
+    expect(peer(remote, 'bob')?.pointer).toBeNull();
+  });
+});
+
 describe('RemoteViews past actions', () => {
   it('puts lines from a restored game where their times fall', () => {
     let now = 1000;

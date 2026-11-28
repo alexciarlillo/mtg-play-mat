@@ -627,7 +627,7 @@ describe('Netplay guest', () => {
       playerId: 'bob',
       name: 'Bob',
       appVersion: '9.9.9',
-      features: ['control', 'reveal', 'dice'],
+      features: ['control', 'reveal', 'dice', 'pointer'],
     });
     expect(pub).toMatchObject({ seq: 2, kind: 'public', view: view('bob') });
     expect(t.state()).toMatchObject({
@@ -1650,6 +1650,123 @@ describe('Netplay targeted reveals', () => {
         (m): m is Extract<NetMessage, { kind: 'hello' }> => m.kind === 'hello'
       );
     expect(sentHello?.features).toContain('reveal');
+  });
+});
+
+describe('Netplay pointers', () => {
+  const helloWith = (from: string, features: string[], seq = 1) =>
+    raw(from, seq, {
+      kind: 'hello',
+      playerId: from,
+      name: names[from],
+      appVersion: '1',
+      features,
+    });
+
+  const pointerSends = (t: Harness) =>
+    t
+      .sends()
+      .filter((c) => (JSON.parse(c.data) as NetMessage).kind === 'pointer');
+
+  it('sends the host’s pointer only to builds that show it, once per change', async () => {
+    const t = await hostWith({ 2: 'bob', 3: 'carol' });
+    say(t, 2, helloWith('bob', ['pointer'], 5));
+
+    t.netplay.localPointer('alice:1');
+    t.netplay.localPointer('alice:1');
+    t.netplay.localPointer(null);
+
+    const sent = pointerSends(t);
+    expect(sent.map((c) => c.seats)).toEqual([[2], [2]]);
+    expect(sent.map((c) => JSON.parse(c.data).instanceId)).toEqual([
+      'alice:1',
+      null,
+    ]);
+  });
+
+  it('passes a guest’s pointer on to the others that show it, and shows it', async () => {
+    const t = await hostWith({ 2: 'bob', 3: 'carol', 4: 'dave' });
+    say(t, 2, helloWith('bob', ['pointer'], 5));
+    say(t, 3, helloWith('carol', ['pointer'], 5));
+    const before = t.sends().length;
+
+    const data = raw('bob', 6, { kind: 'pointer', instanceId: 'bob:3' });
+    say(t, 2, data);
+
+    expect(t.sends().slice(before)).toEqual([{ op: 'send', seats: [3], data }]);
+    const bob = t.opponent()?.peers.find((p) => p.info.playerId === 'bob');
+    expect(bob?.pointer).toBe('bob/bob:3');
+  });
+
+  it('as a guest, sends by the host only once the host shows pointers', async () => {
+    const t = await guestIn([
+      ['alice', 1],
+      ['bob', 2],
+    ]);
+    t.netplay.localPointer('bob:1');
+    expect(pointerSends(t)).toEqual([]);
+
+    // The pointer held back is sent once the host can take it.
+    say(t, 1, helloWith('alice', ['pointer'], 10));
+    t.netplay.localPointer('bob:2');
+    const sent = pointerSends(t);
+    expect(sent.map((c) => c.seats)).toEqual([[1], [1]]);
+    expect(sent.map((c) => JSON.parse(c.data).instanceId)).toEqual([
+      'bob:1',
+      'bob:2',
+    ]);
+  });
+
+  it('tells a newcomer that shows pointers where everyone is pointing', async () => {
+    const t = setup();
+    await t.netplay.host();
+    const open = (seat: number) => {
+      if (seat !== 2) void t.netplay.invite(seat);
+      t.netplay.handleReport({ type: 'invite', seat, code: `MPM1:i${seat}` });
+      t.netplay.handleReport({ type: 'open', seat });
+    };
+    open(2);
+    say(t, 2, helloWith('bob', ['pointer']));
+    say(t, 2, raw('bob', 2, { kind: 'pointer', instanceId: 'bob:3' }));
+    t.netplay.localPointer('alice:1');
+
+    await t.netplay.invite(3);
+    open(3);
+    say(t, 3, helloWith('carol', ['pointer']));
+    const toCarol = t.sentTo(3).filter((m) => m.kind === 'pointer');
+    expect(toCarol.map((m) => [m.from, m.instanceId])).toEqual([
+      ['bob', 'bob:3'],
+      ['alice', 'alice:1'],
+    ]);
+
+    await t.netplay.invite(4);
+    open(4);
+    say(t, 4, helloWith('dave', []));
+    expect(t.sentTo(4).filter((m) => m.kind === 'pointer')).toEqual([]);
+  });
+
+  it('only asks whether the card is on the field when someone would hear', async () => {
+    const t = await hostWith({ 2: 'bob' });
+    const onField = vi.fn(() => false);
+    t.netplay.localPointer('alice:1', onField);
+    expect(onField).not.toHaveBeenCalled();
+
+    say(t, 2, helloWith('bob', ['pointer'], 5));
+    t.netplay.localPointer('alice:2', onField);
+    expect(onField).toHaveBeenCalledWith('alice:2');
+    expect(pointerSends(t)).toEqual([]);
+  });
+
+  it('as a guest, shows the pointer of another player the host relays', async () => {
+    const t = await guestIn([
+      ['alice', 1],
+      ['bob', 2],
+      ['carol', 3],
+    ]);
+    say(t, 1, hello('carol'));
+    say(t, 1, raw('carol', 2, { kind: 'pointer', instanceId: 'carol:7' }));
+    const carol = t.opponent()?.peers.find((p) => p.info.playerId === 'carol');
+    expect(carol?.pointer).toBe('carol/carol:7');
   });
 });
 

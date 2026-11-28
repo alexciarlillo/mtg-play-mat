@@ -39,6 +39,7 @@ import {
   encodeNetMessage,
   FEATURE_CONTROL,
   FEATURE_DICE,
+  FEATURE_POINTER,
   FEATURE_REVEAL,
   hasFeature,
   HOST_SEAT,
@@ -162,6 +163,9 @@ interface Seat {
   public: string | null;
   mat: string | null;
   back: string | null;
+  // Their latest pointer, kept the same way; null while they point at
+  // nothing.
+  pointer: string | null;
   error: string | null;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -178,6 +182,9 @@ const versionMismatch = (version: unknown) =>
 const describeCodeError = (err: unknown, fallback: string) =>
   err instanceof CodeError ? err.message : fallback;
 
+// A kept message's sequence number; it parsed once already.
+const seqOf = (raw: string): number => (JSON.parse(raw) as { seq: number }).seq;
+
 const emptySeat = (seat: number): Seat => ({
   seat,
   phase: 'empty',
@@ -188,6 +195,7 @@ const emptySeat = (seat: number): Seat => ({
   public: null,
   mat: null,
   back: null,
+  pointer: null,
   error: null,
   timer: null,
 });
@@ -290,6 +298,9 @@ export default class Netplay {
   // goes away can still be named.
   private withGame = new Map<PlayerId, string>();
 
+  // What the local pointer last told the pod.
+  private pointer: string | null = null;
+
   private readonly log: ScopedLog;
 
   constructor(private readonly deps: NetplayDeps) {
@@ -391,6 +402,8 @@ export default class Netplay {
   };
 
   localViewChanged = (view: PublicView | null) => {
+    // Receivers forget the pointer along with a closed game.
+    if (!view) this.pointer = null;
     this.send({ kind: 'public', view });
     this.endFakeShowing();
     const redealt = this.redealFakes();
@@ -439,6 +452,22 @@ export default class Netplay {
     this.remote.addAction(playerId, displayName, text);
     this.pushOpponent();
     this.send({ kind: 'log', text });
+  };
+
+  // The permanent under the local player's pointer, for the boards of
+  // whoever in the pod can show it. onField is only asked when someone
+  // would be told, since it means building the public view.
+  localPointer = (
+    instanceId: string | null,
+    onField: (instanceId: string) => boolean = () => true
+  ) => {
+    if (instanceId === this.pointer) return;
+    const seats = this.featureSeats(FEATURE_POINTER);
+    if (instanceId !== null && seats.length > 0 && !onField(instanceId)) {
+      return;
+    }
+    this.pointer = instanceId;
+    if (seats.length > 0) this.send({ kind: 'pointer', instanceId }, seats);
   };
 
   // Lines from a game restored from disk, onto the local table log only:
@@ -1001,14 +1030,22 @@ export default class Netplay {
         this.sendRoster();
         // A newcomer learns about everyone already here.
         if (first) {
+          const pointers = hasFeature(message, FEATURE_POINTER);
           const others = this.otherSeats(seat);
-          const backlog = others.flatMap((s) => [
-            s.hello,
-            s.public,
-            s.mat,
-            s.back,
-          ]);
-          backlog.forEach((data) => data && this.sendRaw(data, [seat.seat]));
+          // In the order each was sent, so none looks stale on arrival.
+          others.forEach((s) => {
+            const raws = [s.hello, s.public, s.mat, s.back];
+            if (pointers) raws.push(s.pointer);
+            raws
+              .filter((data): data is string => data !== null)
+              .sort((a, b) => seqOf(a) - seqOf(b))
+              .forEach((data) => this.sendRaw(data, [seat.seat]));
+          });
+          if (pointers && this.pointer) {
+            this.send({ kind: 'pointer', instanceId: this.pointer }, [
+              seat.seat,
+            ]);
+          }
         }
         this.relay(raw, seat);
         this.pushOpponent();
@@ -1038,6 +1075,16 @@ export default class Netplay {
         this.relay(raw, seat);
         this.pushOpponent();
         return;
+      case 'pointer': {
+        if (!this.remote.receive(message)) return;
+        seat.pointer = message.instanceId === null ? null : raw;
+        const seats = this.featureSeats(FEATURE_POINTER).filter(
+          (s) => s !== seat.seat
+        );
+        if (seats.length > 0) this.sendRaw(raw, seats);
+        this.pushOpponent();
+        return;
+      }
       case 'bye':
         this.relay(raw, seat);
         this.dropSeat(seat, 'left the game.');
@@ -1101,6 +1148,7 @@ export default class Netplay {
         this.pushOpponent();
         return;
       case 'log':
+      case 'pointer':
         if (this.remote.receive(message)) this.pushOpponent();
         return;
       case 'mat':
@@ -1122,10 +1170,19 @@ export default class Netplay {
       case 'public':
       case 'bye': {
         const name = this.remote.peer(message.from)?.name;
+        const hadPointers = this.hostHas(FEATURE_POINTER);
         if (!this.remote.receive(message)) return;
         this.pushOpponent();
         if (message.kind === 'hello') {
           if (!name) this.notice = null;
+          // A pointer from before the host could take one.
+          if (fromHost && !hadPointers && this.pointer) {
+            const seats = this.featureSeats(FEATURE_POINTER);
+            const instanceId = this.pointer;
+            if (seats.length > 0) {
+              this.send({ kind: 'pointer', instanceId }, seats);
+            }
+          }
           this.update({ status: this.connectedStatus() });
         } else if (message.kind === 'bye' && fromHost) {
           this.end(
@@ -1340,6 +1397,20 @@ export default class Netplay {
     this.transport.send({ op: 'send', seats, data });
   };
 
+  // Where a message behind a feature goes: only links whose player's
+  // build announces it, so older builds never see a kind they can't read.
+  private featureSeats = (feature: string): number[] => {
+    if (this.state.role === 'guest') {
+      return this.hostOpen && this.hostHas(feature) ? [HOST_SEAT] : [];
+    }
+    return this.boundSeats()
+      .filter((s) => {
+        const info = this.remote.peer(s.playerId as PlayerId);
+        return info !== null && hasFeature(info, feature);
+      })
+      .map((s) => s.seat);
+  };
+
   // Where this player's own messages go: every open guest link, or the
   // host.
   private linkSeats = (): number[] => {
@@ -1435,6 +1506,7 @@ export default class Netplay {
     this.seq = 0;
     this.eventId = 0;
     this.announced = { mat: false, back: false };
+    this.pointer = null;
     this.notice = null;
     this.clearConnectTimer();
     this.seats.forEach((seat) => this.clearSeatTimer(seat));

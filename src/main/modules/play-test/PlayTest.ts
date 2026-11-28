@@ -531,6 +531,10 @@ export default class PlayTest {
     return learnTop(known, this.state, this.playerId, [top]);
   };
 
+  // The board alone: it is where the player's own permanents are.
+  isBoardSender = (sender: WebContents) =>
+    this.board !== null && this.board.webContents === sender;
+
   private isPlayTestSender = (sender: WebContents) =>
     [this.board, this.hand].some((w) => w !== null && w.webContents === sender);
 
