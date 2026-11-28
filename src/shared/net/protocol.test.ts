@@ -323,6 +323,15 @@ describe('pod messages', () => {
     expect(() => parseNetMessage(raw)).toThrow(/bad message/);
   });
 
+  it('round-trips a turn passed on, and rejects one to nobody', () => {
+    expect(parseNetMessage(message({ kind: 'turn', to: 'bob', x: 1 }))).toEqual(
+      { v: 2, seq: 1, from: 'alice', kind: 'turn', to: 'bob' }
+    );
+    expect(() => parseNetMessage(message({ kind: 'turn' }))).toThrow(
+      /bad message/
+    );
+  });
+
   it('rejects unknown kinds as a plain protocol error', () => {
     // Older builds rely on this to drop kinds added later.
     expect(() => parseNetMessage(message({ kind: 'later' }))).toThrow(

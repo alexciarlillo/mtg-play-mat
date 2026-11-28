@@ -189,6 +189,7 @@ test('window.api is a narrow typed bridge', async () => {
       'netAcceptReply',
       'netCloseSeat',
       'netRoll',
+      'endTurn',
       'netJoin',
       'netLeave',
       'netResend',

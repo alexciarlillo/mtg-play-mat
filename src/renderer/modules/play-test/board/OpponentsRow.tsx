@@ -44,6 +44,7 @@ const OpponentsRow = ({
   height,
   onHeightChange,
   showTurn,
+  upNow = null,
   owners = {},
   selfId,
   names = {},
@@ -55,6 +56,8 @@ const OpponentsRow = ({
   height: number;
   onHeightChange(next: number): void;
   showTurn: boolean;
+  // Whoever was last handed the turn.
+  upNow?: string | null;
   // Names for permanents someone controls but does not own.
   owners?: OwnerLabels;
   // Everyone at the table by id, for saying who a player shows cards to.
@@ -189,6 +192,7 @@ const OpponentsRow = ({
             names={names}
             hidden={isHidden(peer.info.playerId)}
             pointer={peer.pointer ?? null}
+            upNow={peer.info.playerId === upNow}
             log={log}
             logOpen={logOpen}
             matId={peer.matId}

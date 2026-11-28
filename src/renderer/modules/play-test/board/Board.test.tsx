@@ -159,6 +159,8 @@ describe('Board turn tracking', () => {
     expect(screen.queryByTestId('turn-panel')).toBeNull();
     expect(screen.queryByTestId('opponent-turn')).toBeNull();
     expect(screen.getByTestId('opponent-side')).toBeInTheDocument();
+    // The plain way to pass the turn stands in for the panel.
+    expect(screen.getByTestId('end-turn')).toBeInTheDocument();
   });
 
   it('follows the setting live', async () => {
@@ -166,9 +168,11 @@ describe('Board turn tracking', () => {
     expect(await screen.findByTestId('turn-panel')).toBeInTheDocument();
     expect(screen.getByTestId('turn')).toHaveTextContent('3');
     expect(screen.getByTestId('opponent-turn')).toHaveTextContent('Turn 5');
+    expect(screen.queryByTestId('end-turn')).toBeNull();
 
     act(() => pushSettings({ ...defaultSettings, turnTracking: false }));
     expect(screen.queryByTestId('turn-panel')).toBeNull();
+    expect(screen.getByTestId('end-turn')).toBeInTheDocument();
     expect(screen.queryByTestId('opponent-turn')).toBeNull();
 
     act(() => pushSettings({ ...defaultSettings, turnTracking: true }));

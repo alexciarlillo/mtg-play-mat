@@ -307,6 +307,33 @@ test('the other board rings the permanent its player points at', async () => {
   await expect(theirs).not.toHaveAttribute('data-pointed');
 });
 
+test('ending a turn without turn tracking hands it to the next player', async () => {
+  const [hostBoard, guestBoard] = await Promise.all([
+    page(host, 'board.html'),
+    page(guest, 'board.html'),
+  ]);
+  const tracking = (board: Page, on: boolean) =>
+    board.evaluate((turnTracking) => {
+      return window.api.updateSettings({ turnTracking }).then(() => {});
+    }, on);
+  await tracking(hostBoard, false);
+
+  await hostBoard.getByTestId('end-turn').click();
+
+  const banner = guestBoard.getByTestId('turn-banner');
+  await expect(banner).toContainText('Your turn');
+  await expect(banner).toContainText('Alice ended their turn');
+  await expect(hostBoard.getByTestId('opponent-turn-chip')).toBeVisible();
+  for (const board of [hostBoard, guestBoard]) {
+    await expect(board.getByTestId('table-log')).toContainText(
+      'ended their turn; Bob is up'
+    );
+  }
+  await banner.click();
+  await expect(banner).toHaveCount(0);
+  await tracking(hostBoard, true);
+});
+
 test('each player’s actions show in the log on both boards', async () => {
   const [hostBoard, hostHand, guestBoard] = await Promise.all([
     page(host, 'board.html'),

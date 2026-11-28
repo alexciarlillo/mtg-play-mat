@@ -75,6 +75,7 @@ import TableLog from './TableLog';
 import { AbilitiesDialog, PowerToughnessDialog } from './CardStateDialogs';
 import { designationMenu } from './designations';
 import TokenDialog from './TokenDialog';
+import { EndTurnButton, TurnBanner } from './EndTurn';
 import TurnPanel from './TurnPanel';
 import { useMarquee } from './useMarquee';
 import useSavedGame from './useSavedGame';
@@ -383,6 +384,7 @@ const Board = ({ store, opponent, hand }: Props) => {
                 );
               }}
               showTurn={turnTracking}
+              upNow={turnTracking ? null : (remote?.turn?.to ?? null)}
               owners={owners}
               selfId={playerId}
               names={names}
@@ -415,6 +417,7 @@ const Board = ({ store, opponent, hand }: Props) => {
                   }
                 />
               )}
+              <TurnBanner turn={remote?.turn} selfId={playerId} />
               {view && (
                 <ShowingBadge
                   name={view.name}
@@ -507,7 +510,13 @@ const Board = ({ store, opponent, hand }: Props) => {
                       counters={view.counters}
                       playerId={view.playerId}
                     />
-                    {turnTracking && <TurnPanel view={view} compact={duel} />}
+                    {turnTracking ? (
+                      <TurnPanel view={view} compact={duel} />
+                    ) : (
+                      <EndTurnButton
+                        yourTurn={remote?.turn?.to === view.playerId}
+                      />
+                    )}
                     {!view.keptHand && (
                       <div
                         data-testid="mulligan-status"

@@ -41,6 +41,7 @@ import {
   FEATURE_DICE,
   FEATURE_POINTER,
   FEATURE_REVEAL,
+  FEATURE_TURN,
   hasFeature,
   HOST_SEAT,
   localFeatures,
@@ -145,6 +146,7 @@ type NetplayHandlers = Pick<
   | 'netLeave'
   | 'netResend'
   | 'netRoll'
+  | 'endTurn'
   | 'netReport'
   | 'getOpponentView'
 >;
@@ -321,6 +323,7 @@ export default class Netplay {
     netLeave: () => this.leave(),
     netResend: () => this.resend(),
     netRoll: (request: unknown) => this.roll(request),
+    endTurn: () => this.endTurn(),
     netReport: (input: unknown) => {
       const report = parseNetReport(input);
       if (report) this.handleReport(report);
@@ -468,6 +471,22 @@ export default class Netplay {
     }
     this.pointer = instanceId;
     if (seats.length > 0) this.send({ kind: 'pointer', instanceId }, seats);
+  };
+
+  // The local player ended their turn: a log line for everyone, and the
+  // next player round the table told it is their turn.
+  endTurn = () => {
+    const next = this.remote.nextPlayer();
+    const name = next ? this.remote.peer(next)?.name : undefined;
+    this.localLogEntry(
+      name ? `ended their turn; ${name} is up` : 'ended their turn'
+    );
+    if (!next) return;
+    const { playerId, displayName } = this.deps.profile();
+    this.remote.passTurn(playerId, displayName, next);
+    this.pushOpponent();
+    const seats = this.featureSeats(FEATURE_TURN);
+    if (seats.length > 0) this.send({ kind: 'turn', to: next }, seats);
   };
 
   // Lines from a game restored from disk, onto the local table log only:
@@ -1075,12 +1094,15 @@ export default class Netplay {
         this.relay(raw, seat);
         this.pushOpponent();
         return;
-      case 'pointer': {
+      case 'pointer':
+      case 'turn': {
         if (!this.remote.receive(message)) return;
-        seat.pointer = message.instanceId === null ? null : raw;
-        const seats = this.featureSeats(FEATURE_POINTER).filter(
-          (s) => s !== seat.seat
-        );
+        if (message.kind === 'pointer') {
+          seat.pointer = message.instanceId === null ? null : raw;
+        }
+        const feature =
+          message.kind === 'turn' ? FEATURE_TURN : FEATURE_POINTER;
+        const seats = this.featureSeats(feature).filter((s) => s !== seat.seat);
         if (seats.length > 0) this.sendRaw(raw, seats);
         this.pushOpponent();
         return;
@@ -1149,6 +1171,7 @@ export default class Netplay {
         return;
       case 'log':
       case 'pointer':
+      case 'turn':
         if (this.remote.receive(message)) this.pushOpponent();
         return;
       case 'mat':

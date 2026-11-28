@@ -114,6 +114,21 @@ describe('OpponentSide', () => {
     ).toEqual([]);
   });
 
+  it('marks the seat that was handed the turn', () => {
+    const ui = (upNow: boolean) => (
+      <ContextMenuProvider>
+        <OpponentSide peer={peer} view={view} upNow={upNow} />
+      </ContextMenuProvider>
+    );
+    const { rerender } = render(ui(false));
+    expect(screen.queryByTestId('opponent-turn-chip')).toBeNull();
+    rerender(ui(true));
+    expect(screen.getByTestId('opponent-turn-chip')).toHaveTextContent(
+      'Their turn'
+    );
+    expect(screen.getByTestId('opponent-name')).toHaveTextContent(peer.name);
+  });
+
   it('shows how many cards wait in the sideboard, and nothing else', () => {
     renderSide(false);
     expect(

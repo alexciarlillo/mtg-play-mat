@@ -89,6 +89,7 @@ type NetplaySetupHandlers = Pick<
   | 'netAcceptReply'
   | 'netCloseSeat'
   | 'netRoll'
+  | 'endTurn'
   | 'netJoin'
   | 'netLeave'
   | 'netResend'
@@ -246,6 +247,7 @@ export const setupNetplay = ({
   const guards: SenderGuards = {
     netReport: netWindow.isNetSender,
     setPointer: playTest.isBoardSender,
+    endTurn: playTest.isBoardSender,
   };
 
   return { netplay, netWindow, handlers, guards };
